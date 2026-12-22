@@ -29,6 +29,17 @@ export function changedElsewhere(
   return !seen || latest.created_at >= seen.created_at;
 }
 
+/**
+ * True when a relay that answered the first check is silent now, so it may hold
+ * a newer list. Relays that never answered are named in the review instead.
+ */
+export function stoppedAnswering(
+  before: Pick<ListDiscovery, "unanswered"> | undefined,
+  latest: Pick<ListDiscovery, "unanswered">,
+): boolean {
+  return latest.unanswered.some((url) => !before?.unanswered.includes(url));
+}
+
 /** Saves list edits and keeps showing the saved list instead of the old one. */
 export function useListEdits(
   subject: User,
@@ -61,14 +72,10 @@ export function useListEdits(
         throw new Error(
           "This list changed since the check. Run the check again to see the latest.",
         );
-      // Relays that never answered are named in the review instead.
-      const lost = latest.unanswered.some(
-        (url) =>
-          !discovery?.unanswered.includes(url) &&
-          checks?.[url]?.state !== "offline",
-      );
-      if (lost)
-        throw new Error("One of your relays stopped answering. Try again.");
+      if (stoppedAnswering(discovery, latest))
+        throw new Error(
+          "A relay stopped answering, so nothing was saved. Run the check again.",
+        );
       if (base && !latest.events[kind])
         throw new Error(
           "Couldn't find your current list on any relay, so nothing was saved. Try again later.",

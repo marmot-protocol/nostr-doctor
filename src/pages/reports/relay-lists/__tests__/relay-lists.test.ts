@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RelayCheck, RelayChecks } from "../../../../lib/relays/health.ts";
 import type { RelayWarning } from "../../../../lib/relays/warnings.ts";
 import { relayListsOutcome } from "../outcome.ts";
-import { changedElsewhere } from "../use-list-edits.ts";
+import { changedElsewhere, stoppedAnswering } from "../use-list-edits.ts";
 
 const publish = vi.hoisted(() => vi.fn());
 vi.mock("../../../../lib/relay.ts", () => ({
@@ -49,6 +49,25 @@ describe("changedElsewhere", () => {
     const own = event("own", 110);
     expect(changedElsewhere(own, seen, [own])).toBe(false);
     expect(changedElsewhere(event("new", 120), seen, [own])).toBe(true);
+  });
+});
+
+describe("stoppedAnswering", () => {
+  const url = "wss://own.example/";
+
+  it("stops a save when a relay that answered the check goes silent", () => {
+    expect(stoppedAnswering({ unanswered: [] }, { unanswered: [url] })).toBe(
+      true,
+    );
+  });
+
+  it("allows a save when only relays that never answered are silent", () => {
+    expect(stoppedAnswering({ unanswered: [url] }, { unanswered: [url] })).toBe(
+      false,
+    );
+    expect(stoppedAnswering({ unanswered: [url] }, { unanswered: [] })).toBe(
+      false,
+    );
   });
 });
 
