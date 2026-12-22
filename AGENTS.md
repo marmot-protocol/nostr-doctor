@@ -1,12 +1,12 @@
-# AGENTS.md — dr-nostr
+# AGENTS.md — nostr-doctor
 
-Coding agent reference for the **dr-nostr** repository: a Nostr protocol diagnostic client built with React 19, TypeScript, Vite, and the `applesauce` library suite.
+Coding agent reference for the **nostr-doctor** repository: a Nostr protocol diagnostic client built with React 19, TypeScript, Vite, and the `applesauce` library suite.
 
 ---
 
 ## Project Overview
 
-dr-nostr is a step-by-step Nostr account diagnostic tool ("nostr.doctor"). Users enter a pubkey, optionally sign in, and walk through sequential diagnostic report pages. All Nostr protocol work goes through `applesauce-*` packages. The UI layer uses React 19 + Tailwind CSS v4 + DaisyUI v5.
+nostr-doctor is a step-by-step Nostr account diagnostic tool ("nostr.doctor"). Users enter a pubkey, optionally sign in, and walk through sequential diagnostic report pages. All Nostr protocol work goes through `applesauce-*` packages. The UI layer uses React 19 + Tailwind CSS v4 + DaisyUI v5.
 
 **MCP servers are available** for agent use:
 
@@ -37,19 +37,17 @@ pnpm format           # Prettier --write . (auto-format)
 pnpm preview          # preview production build locally
 ```
 
-**Before committing:** `pnpm build` and `pnpm lint` must both pass with zero errors.
+**Before committing:** run `pnpm format`. `pnpm lint`, `pnpm test` and `pnpm build` must all pass; the same checks run on every pull request and before each deploy.
 
 ### Tests
 
-No test framework is configured yet. When Vitest is added, use:
+Tests use **Vitest** (not Jest) and live in `__tests__` folders beside the code they cover. They must not touch the network; stub `pool`, `fetch`, or the clock instead.
 
 ```bash
-pnpm vitest run                           # run all tests once
+pnpm test                                 # run all tests once
 pnpm vitest run src/path/to/file.test.ts  # run a single test file
 pnpm vitest                               # interactive watch mode
 ```
-
-Use **Vitest** (not Jest) — it integrates natively with Vite.
 
 ---
 
@@ -70,8 +68,8 @@ src/
 │   ├── store.ts          # EventStore + eventLoader
 │   └── timeouts.ts       # Shared timeout constants for all report pages
 └── pages/
-    ├── reports.tsx       # REPORTS registry — add new diagnostic pages here
     ├── reports/          # One folder per diagnostic report
+    │   ├── sections.tsx             # REPORT_SECTIONS registry — add new reports here
     │   ├── loader-types.ts          # Shared LoaderState<T> type
     │   └── <report-name>/
     │       ├── loader.ts            # Pure RxJS loader — must complete + shareReplay(1)
@@ -80,7 +78,7 @@ src/
     └── signin/           # Sign-in flow (layout + method pages)
 ```
 
-**Adding a diagnostic page:** create a folder `src/pages/reports/<kebab-name>/` with `loader.ts` and `page.tsx`, then register it in `src/pages/reports.tsx`. See **Report Loader Architecture** below for the full contract. The `next()` context method walks the `REPORTS` array in order and navigates to `/complete` after the last entry.
+**Adding a diagnostic page:** create a folder `src/pages/reports/<kebab-name>/` with `loader.ts` and `page.tsx`, then register it in `src/pages/reports/sections.tsx`. See **Report Loader Architecture** below for the full contract. `ReportAccordion.tsx` walks the sections in order and navigates to `/complete` after the last one.
 
 ---
 
@@ -373,14 +371,16 @@ This section defines the behavioral contract every diagnostic report page must f
 ### File & Registration
 
 1. Create the folder `src/pages/reports/<kebab-name>/` with `loader.ts` and `page.tsx`.
-2. Register it in `src/pages/reports.tsx` by adding an entry to `REPORTS`:
+2. Register it in `src/pages/reports/sections.tsx` by adding an entry to `REPORT_SECTIONS`:
    ```ts
    {
      name: "my-report",
-     Component: lazy(() => import("./reports/my-report/page.tsx")),
+     label: "My Report",
+     description: "What the report checks, in one line",
+     createLoader: createMyReportLoader,
+     Component: MyReportContent,
    }
    ```
-3. Routes are automatically created at `/r/<name>` by `AppContext`.
 
 ### Loading State
 
