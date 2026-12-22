@@ -471,7 +471,7 @@ describe("signed transport evidence and relay roles", () => {
     });
     const state = collect(packagesLoader(subject(of([LOOKUP])))).at(-1)!.data;
     expect(keyPackageOutcome(state).status).toBe("warning");
-    expect(keyPackageOutcome(state).summary).toContain("unvalidated");
+    expect(keyPackageOutcome(state).summary).toContain("could not verify");
     expect(hasUnresolvedChecks({ packages: keyPackageOutcome(state) })).toBe(
       true,
     );

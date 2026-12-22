@@ -18,8 +18,10 @@ import { discoverOutboxes, requestRelayEvents } from "../marmot-loaders.ts";
 import {
   CURRENT_KEY_PACKAGE_KIND,
   DELETE_EVENT_KIND,
+  groupKeyPackageDevices,
   summarizeCurrentPackages,
   type CurrentKeyPackage,
+  type KeyPackageDevice,
   type RelayFetch,
 } from "../marmot-diagnostics.ts";
 
@@ -29,6 +31,7 @@ export type KeyPackagesState = {
   nip65WriteRelays: string[];
   currentQueryRelays: string[];
   currentPackages: CurrentKeyPackage[];
+  devices: KeyPackageDevice[];
   incompleteRelays: string[];
 };
 
@@ -74,16 +77,19 @@ export function createLoader(user: User) {
   }).pipe(
     map(({ outboxes, current, validations }): KeyPackagesState => {
       const fetches = [...current.values()];
+      const now = Math.floor(Date.now() / 1000);
+      const currentPackages = summarizeCurrentPackages(
+        fetches,
+        outboxes,
+        user.pubkey,
+        now,
+        validations,
+      );
       return {
         nip65WriteRelays: outboxes,
         currentQueryRelays: relaySet(outboxes, LOOKUP_RELAYS),
-        currentPackages: summarizeCurrentPackages(
-          fetches,
-          outboxes,
-          user.pubkey,
-          Math.floor(Date.now() / 1000),
-          validations,
-        ),
+        currentPackages,
+        devices: groupKeyPackageDevices(currentPackages, now),
         incompleteRelays: fetches
           .filter(
             (fetch) => !fetch.complete || fetch.error || fetch.invalidEvents,
