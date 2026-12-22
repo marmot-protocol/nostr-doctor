@@ -140,7 +140,7 @@ function newest(events: { created_at: number }[]): number | null {
 /** Combine what each monitor relay holds about one relay. */
 export function monitorReport(
   url: string,
-  sources: { events: ReportEvent[]; newest: number | null }[],
+  sources: { events: ReportEvent[]; newest: number | null; full: boolean }[],
 ): MonitorReport {
   const knowing = sources.flatMap((source) => {
     const lastSeen = newest(
@@ -150,12 +150,16 @@ export function monitorReport(
         ),
       ),
     );
-    return lastSeen === null ? [] : [{ lastSeen, newest: source.newest }];
+    return lastSeen === null ? [] : [{ ...source, lastSeen }];
   });
   if (knowing.length === 0) return { lastSeen: null, newestAny: null };
   // The source that saw it last is the one whose own freshness matters.
   const best = knowing.reduce((a, b) => (b.lastSeen > a.lastSeen ? b : a));
-  return { lastSeen: best.lastSeen, newestAny: best.newest };
+  // A cut-off answer may lack its newest report, so it never proves an outage.
+  return {
+    lastSeen: best.lastSeen,
+    newestAny: best.full ? best.newest : null,
+  };
 }
 
 /** One request per monitor relay for a whole batch of relay URLs. */
@@ -172,7 +176,12 @@ function requestMonitorReports(
       MONITOR_RELAYS.map((relay) => requestRelayEvents(relay, filter)),
     ).pipe(
       takeLast(1),
-      map((fetches) => fetches.map((fetch) => fetch.events.filter(usable))),
+      map((fetches) =>
+        fetches.map((fetch) => ({
+          events: fetch.events.filter(usable),
+          full: fetch.complete && !fetch.error,
+        })),
+      ),
     );
   return combineLatest({
     reports: collect({
@@ -182,9 +191,10 @@ function requestMonitorReports(
     latest: collect({ ...base, limit: 1 }),
   }).pipe(
     map(({ reports, latest }) => {
-      const sources = reports.map((events, index) => ({
+      const sources = reports.map(({ events, full }, index) => ({
         events,
-        newest: newest([...latest[index], ...events]),
+        newest: newest([...latest[index].events, ...events]),
+        full,
       }));
       return new Map(
         urls.map((url) => [url, monitorReport(url, sources)] as const),

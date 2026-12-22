@@ -1,5 +1,5 @@
 import { finalizeEvent, getPublicKey } from "applesauce-core/helpers";
-import { lastValueFrom, of, throwError } from "rxjs";
+import { concat, lastValueFrom, NEVER, of, throwError } from "rxjs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ relay: vi.fn() }));
@@ -125,6 +125,34 @@ describe("discoverLists", () => {
         },
       }),
     ).toBe(true);
+  });
+
+  it("still counts write relays found earlier when the general list is gone", async () => {
+    answers["mine.example"] = "error";
+    const result = await lastValueFrom(
+      discoverLists(PUBKEY, [10050], ["wss://mine.example"]),
+    );
+    expect(result.unanswered).toEqual(["wss://mine.example"]);
+    expect(isListMissing(result, 10050)).toBe(false);
+  });
+
+  it("shows a list as soon as it arrives", () => {
+    const inbox = signed(10050, [["relay", "wss://in.example"]], 50);
+    mocks.relay.mockImplementation((url: string) => ({
+      authRequiredForRead$: of(false),
+      req: () =>
+        concat(
+          // The last relay asked, so nothing after it brings the list along.
+          url === "wss://relay.us.whitenoise.chat" ? of(inbox) : of("EOSE"),
+          NEVER,
+        ),
+    }));
+    const seen: (string | undefined)[] = [];
+    const subscription = discoverLists(PUBKEY, [10050]).subscribe((found) =>
+      seen.push(found.events[10050]?.id),
+    );
+    expect(seen).toContain(inbox.id);
+    subscription.unsubscribe();
   });
 
   it("ignores lists signed by someone else", async () => {

@@ -57,8 +57,8 @@ describe("monitorReport", () => {
     tags: [["d", `${url}/`]],
   });
   it("does not judge an outdated copy by the age of another source", () => {
-    const stale = { events: [report(100)], newest: 120 };
-    const current = { events: [], newest: NOW };
+    const stale = { events: [report(100)], newest: 120, full: true };
+    const current = { events: [], newest: NOW, full: true };
     expect(monitorReport(url, [stale, current])).toEqual({
       lastSeen: 100,
       newestAny: 120,
@@ -67,11 +67,18 @@ describe("monitorReport", () => {
   it("uses the source that saw the relay last", () => {
     expect(
       monitorReport(url, [
-        { events: [report(100)], newest: NOW },
-        { events: [report(200)], newest: NOW - 1 },
+        { events: [report(100)], newest: NOW, full: true },
+        { events: [report(200)], newest: NOW - 1, full: true },
       ]),
     ).toEqual({ lastSeen: 200, newestAny: NOW - 1 });
     expect(monitorReport(url, [])).toEqual({ lastSeen: null, newestAny: null });
+  });
+  it("draws no outage from an answer that was cut off", () => {
+    const cutOff = { events: [report(100)], newest: NOW, full: false };
+    expect(monitorReport(url, [cutOff])).toEqual({
+      lastSeen: 100,
+      newestAny: null,
+    });
   });
 });
 

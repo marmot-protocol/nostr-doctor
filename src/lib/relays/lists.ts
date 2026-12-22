@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 
 import type { NostrEvent } from "applesauce-core/helpers";
-import { defer, endWith, expand, map, merge, type Observable } from "rxjs";
+import { defer, endWith, expand, map, merge, tap, type Observable } from "rxjs";
 import { requestRelayEvents } from "../../pages/reports/marmot-loaders.ts";
 import type { RelayFetch } from "../../pages/reports/marmot-diagnostics.ts";
 import { DEFAULT_RELAYS, LOOKUP_RELAYS } from "../relay.ts";
@@ -138,31 +138,32 @@ function writeRelays(general: NostrEvent | undefined): string[] {
 
 /**
  * Ask the index, default and replacement relays for the account's lists, then
- * the account's own write relays as general lists name them.
+ * the account's own write relays as general lists name them. `knownOwn` are
+ * write relays found earlier; they count even if the general list is gone.
  */
 export function discoverLists(
   pubkey: string,
   kinds: number[],
-  hints: string[] = [],
+  knownOwn: string[] = [],
 ): Observable<ListDiscovery> {
   const wanted = [...new Set([...kinds, GENERAL_LIST_KIND])];
   const known = usableRelays([
     ...LOOKUP_RELAYS,
     ...DEFAULT_RELAYS,
     ...REPLACEMENT_RELAYS,
-    ...hints,
+    ...knownOwn,
   ]);
-  const request = (relay: string) =>
-    requestRelayEvents(relay, { kinds: wanted, authors: [pubkey] }).pipe(
-      map((fetch) => ({ relay, fetch })),
-    );
   return defer(() => {
     const asked = new Set(known);
     const fetches = new Map<string, RelayFetch>();
     const newest = () => newestByKind([...fetches.values()]);
+    // Recorded here because expand passes a value on before projecting it.
+    const request = (relay: string) =>
+      requestRelayEvents(relay, { kinds: wanted, authors: [pubkey] }).pipe(
+        tap((fetch) => fetches.set(relay, fetch)),
+      );
     return merge(...known.map(request)).pipe(
-      expand(({ relay, fetch }) => {
-        fetches.set(relay, fetch);
+      expand(() => {
         const found = writeRelays(newest()[GENERAL_LIST_KIND]).filter(
           (url) => !asked.has(url),
         );
@@ -175,7 +176,12 @@ export function discoverLists(
         const answered = [...fetches].flatMap(([relay, fetch]) =>
           fetch.complete && !fetch.error ? [relay] : [],
         );
-        const own = writeRelays(events[GENERAL_LIST_KIND]);
+        const own = [
+          ...new Set([
+            ...usableRelays(knownOwn),
+            ...writeRelays(events[GENERAL_LIST_KIND]),
+          ]),
+        ];
         return {
           events,
           answered: answered.length,
