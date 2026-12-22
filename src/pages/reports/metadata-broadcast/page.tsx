@@ -311,7 +311,7 @@ function ResultBanner({
     ok === total
       ? total === 1
         ? "1 relay accepted the update"
-        : `All ${total} relays accepted the update`
+        : `${total === 2 ? "Both" : `All ${total}`} relays accepted the update`
       : ok > 0
         ? `${ok} of ${total} relays accepted`
         : partial > 0

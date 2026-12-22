@@ -63,7 +63,7 @@ describe("judgeCopies", () => {
       plan: [],
       outcome: {
         status: "warning",
-        summary: "1 up to date, 1 not checked",
+        summary: "1 up to date, 1 couldn't be checked",
       },
     });
   });
@@ -116,7 +116,7 @@ describe("sendOutcome", () => {
     const sent = answers(["accepted"]);
     expect(sendOutcome(sent, { ...covered, unchecked: 2 }, true)).toEqual({
       status: "warning",
-      summary: "1 relay updated, 2 not checked",
+      summary: "1 relay updated, 2 couldn't be checked",
     });
     expect(
       sendOutcome(sent, { ...covered, hasFuture: true }, true).status,
@@ -200,7 +200,7 @@ describe("followUpOutcome", () => {
     const verdict = verdictOf(relay([newest]), relay([], "failed"));
     expect(followUpOutcome(verdict, true, null, true)).toMatchObject({
       status: "warning",
-      summary: "1 up to date, 1 not checked",
+      summary: "1 up to date, 1 couldn't be checked",
     });
     expect(followUpOutcome(verdict, true, null, false)).toBeNull();
   });

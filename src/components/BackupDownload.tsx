@@ -116,11 +116,9 @@ function BackupDownload({ pubkey }: { pubkey: string }) {
         )}
       </div>
       <p id="backup-note">
+        {"Save a file with signed copies of your profile, follows, and lists."}{" "}
         {
-          "Save a copy of your profile, follows, and lists before making changes."
-        }{" "}
-        {
-          "Private parts of lists stay encrypted in the file. The private key is never included."
+          "Encrypted parts stay encrypted, and your private key is not included. Nostr Doctor can't restore from this backup."
         }
       </p>
     </div>

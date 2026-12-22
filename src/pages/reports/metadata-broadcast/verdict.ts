@@ -99,7 +99,7 @@ export function copiesOutcome(
     case "partial":
       return {
         status: "warning",
-        summary: `${current} up to date, ${unchecked} not checked`,
+        summary: `${current} up to date, ${unchecked} couldn't be checked`,
       };
     case "current":
       // Without a relay list, the relays that matter most were not checked.
@@ -160,7 +160,7 @@ export function sendOutcome(
     if (unchecked > 0)
       return {
         status: "warning",
-        summary: `${updated}, ${unchecked} not checked`,
+        summary: `${updated}, ${unchecked} couldn't be checked`,
       };
     if (hasFuture)
       return {
