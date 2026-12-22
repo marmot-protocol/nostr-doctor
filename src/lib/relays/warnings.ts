@@ -45,7 +45,9 @@ export function formatDuration(seconds: number): string {
   const days = Math.floor(seconds / 86_400);
   if (days >= 60) return `${Math.floor(days / 30)} months`;
   if (days >= 2) return `${days} days`;
-  return `${Math.floor(seconds / 3600)} hours`;
+  const hours = Math.floor(seconds / 3600);
+  if (hours < 1) return "less than an hour";
+  return hours === 1 ? "1 hour" : `${hours} hours`;
 }
 
 const plural = (count: number, one: string, many: string) =>

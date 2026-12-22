@@ -154,7 +154,11 @@ export function ReportContent({
   const active = canTrim && (trimChoice || onlyTrim) ? trimPlan : plan;
 
   async function applyAll() {
-    for (const proposal of active.proposals) await save(proposal);
+    const failures: unknown[] = [];
+    // One list that cannot be saved must not hold back the other.
+    for (const proposal of active.proposals)
+      await save(proposal).catch((error: unknown) => failures.push(error));
+    if (failures.length > 0) throw failures[0];
     setReviewing(false);
   }
 

@@ -15,6 +15,7 @@ import {
   of,
   scan,
   share,
+  shareReplay,
   startWith,
   take,
   timeout,
@@ -98,5 +99,5 @@ export function createLoader(user: User): Observable<OtherRelayListsState> {
     discovery: discovery$,
     checks: checks$,
     search: search$,
-  });
+  }).pipe(shareReplay(1));
 }

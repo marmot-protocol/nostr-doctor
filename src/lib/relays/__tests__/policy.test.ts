@@ -13,6 +13,7 @@ describe("relayPolicy", () => {
     ["https://relay.example.com", "invalid"],
     ["relay.example.com", "invalid"],
     ["", "invalid"],
+    ["wss:relay.example.com", "invalid"],
     ["wss://user:pass@relay.example.com", "invalid"],
     ["wss://relay.example.com/#part", "invalid"],
     [`wss://relay.example.com/${"a".repeat(512)}`, "invalid"],
@@ -39,6 +40,7 @@ it("gives one spelling per relay", () => {
     "wss://relay.example.com/inbox",
   );
   expect(canonicalRelay(" not a url ")).toBe("not a url");
+  expect(canonicalRelay("wss:relay.example.com")).toBe("wss:relay.example.com");
 });
 
 describe("parseRelayLimits", () => {

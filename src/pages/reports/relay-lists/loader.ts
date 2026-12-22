@@ -12,6 +12,7 @@ import {
   mergeMap,
   scan,
   share,
+  shareReplay,
   startWith,
   type Observable,
 } from "rxjs";
@@ -70,5 +71,5 @@ export function createLoader(user: User): Observable<RelayListsState> {
     discovery: discovery$,
     checks: checks$,
     openInboxes: openInboxes$,
-  });
+  }).pipe(shareReplay(1));
 }

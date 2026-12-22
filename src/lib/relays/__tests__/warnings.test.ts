@@ -6,7 +6,7 @@ vi.mock("../../relay.ts", () => ({
 }));
 vi.mock("../../store.ts", () => ({ eventLoader: vi.fn() }));
 import type { RelayCheck, RelayChecks } from "../health.ts";
-import { relayWarnings } from "../warnings.ts";
+import { formatDuration, relayWarnings } from "../warnings.ts";
 
 const NOW = 1_800_000_000;
 const DAY = 86_400;
@@ -39,6 +39,15 @@ const run = (
 ) => relayWarnings({ inbox, general, checks: known, now: NOW });
 const titles = (...args: Parameters<typeof run>) =>
   run(...args).map((warning) => `${warning.severity}: ${warning.title}`);
+
+it.each([
+  [600, "less than an hour"],
+  [5400, "1 hour"],
+  [7200, "2 hours"],
+  [172_800, "2 days"],
+])("describes %i seconds as %s", (seconds, text) =>
+  expect(formatDuration(seconds)).toBe(text),
+);
 
 describe("relayWarnings", () => {
   it("says nothing about a healthy setup or unknown facts", () => {

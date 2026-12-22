@@ -57,10 +57,18 @@ export function useListEdits(
       );
       if (latest.answered === 0)
         throw new Error("No relays answered. Check your connection and retry.");
-      if (changedElsewhere(latest.events[kind], discovery?.events[kind], own))
+      if (changedElsewhere(latest.events[kind], base ?? undefined, own))
         throw new Error(
           "This list changed since the check. Run the check again to see the latest.",
         );
+      // Relays that never answered are named in the review instead.
+      const lost = latest.unanswered.some(
+        (url) =>
+          !discovery?.unanswered.includes(url) &&
+          checks?.[url]?.state !== "offline",
+      );
+      if (lost)
+        throw new Error("One of your relays stopped answering. Try again.");
       if (base && !latest.events[kind])
         throw new Error(
           "Couldn't find your current list on any relay, so nothing was saved. Try again later.",

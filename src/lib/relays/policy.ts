@@ -12,6 +12,8 @@ export type RelayPolicy = "allowed" | "retired" | "invalid" | "unsafe";
 const RETIRED_HOSTS = ["relay.nostr.band"];
 
 function parse(url: string): URL | null {
+  // The URL parser would repair "wss:host", which Marmot clients ignore.
+  if (!/^wss?:\/\//i.test(url.trim())) return null;
   try {
     const parsed = new URL(url.trim());
     return (parsed.protocol === "wss:" || parsed.protocol === "ws:") &&

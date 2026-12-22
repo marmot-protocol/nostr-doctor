@@ -94,6 +94,15 @@ export function ReportContent({
     );
     const unchecked = uncheckedOutcome([...new Set(checked)], state.checks);
     if (unchecked) return unchecked;
+    const unsure = lists
+      .filter(({ kind }) => kind === SEARCH_LIST_KIND)
+      .flatMap(({ event }) => relayEntries(SEARCH_LIST_KIND, event.tags))
+      .filter(({ url }) => state.search[url] !== "supported").length;
+    if (unsure > 0)
+      return {
+        status: "warning",
+        summary: `Search support unclear on ${unsure} relay${unsure === 1 ? "" : "s"}`,
+      };
     return {
       status: "clean",
       summary:
