@@ -1,3 +1,4 @@
+import { deletedItems } from "../../lib/deletion-relays.ts";
 import { useState } from "react";
 import type { NostrEvent } from "applesauce-core/helpers";
 import { getEventUID } from "applesauce-core/helpers";
@@ -55,11 +56,8 @@ function DraftEventRow({
   const label = kindLabel(event.kind);
   const badgeClass = kindBadgeClass(event.kind);
 
-  // For kind:5 deletions, show which event is being deleted
-  const deletedIds =
-    event.kind === 5
-      ? event.tags.filter((t) => t[0] === "e").map((t) => t[1])
-      : [];
+  // For kind:5 deletions, show which event or slot is being deleted
+  const deleted = deletedItems(event);
 
   return (
     <div className="flex items-start gap-3 py-2.5 border-b border-base-200 last:border-0">
@@ -70,10 +68,10 @@ function DraftEventRow({
           </span>
           <span className="text-sm text-base-content">{label}</span>
         </div>
-        {deletedIds.length > 0 && (
+        {deleted.length > 0 && (
           <p className="text-xs text-base-content/40 font-mono truncate">
-            requests deletion of {deletedIds[0].slice(0, 12)}…
-            {deletedIds.length > 1 && ` +${deletedIds.length - 1} more`}
+            requests deletion of {deleted[0].slice(0, 12)}…
+            {deleted.length > 1 && ` +${deleted.length - 1} more`}
           </p>
         )}
         {event.kind !== 5 && (

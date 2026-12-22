@@ -272,9 +272,52 @@ describe("current transport metadata", () => {
       ),
     ).toBe("malformed");
   });
-  it("rejects legacy encoding and relay tags", () => {
-    expect(status([...tags, ["encoding", "base64"]])).toBe("malformed");
-    expect(status([...tags, ["relays", RELAY_A]])).toBe("malformed");
+  it("ignores obsolete encoding and relay tags", () => {
+    expect(status([...tags, ["encoding", "base64"]])).toBe("unvalidated-mls");
+    expect(status([...tags, ["relays", RELAY_A]])).toBe("unvalidated-mls");
+  });
+  it.each([
+    ["0x0001", 64, "unvalidated-mls"],
+    ["0x0001", 96, "malformed"],
+    ["0x0020", 96, "unvalidated-mls"],
+    ["0x0020", 64, "malformed"],
+    ["0x0021", 96, "unvalidated-mls"],
+  ])("suite %s with a %i-digit reference is %s", (suite, digits, expected) => {
+    expect(
+      status(
+        tags.map((tag) =>
+          tag[0] === "mls_ciphersuite"
+            ? [tag[0], suite]
+            : tag[0] === "i"
+              ? ["i", "1".repeat(digits)]
+              : tag,
+        ),
+      ),
+    ).toBe(expected);
+  });
+  it.each([
+    [[["client", "White Noise"]], "White Noise"],
+    [[["client", "é".repeat(32)]], "é".repeat(32)],
+    [[["client", "é".repeat(33)]], null],
+    [[["client", ""]], null],
+    [[["client", "bad \ud800"]], null],
+    [
+      [
+        ["client", "one"],
+        ["client", "two"],
+      ],
+      null,
+    ],
+  ])("reads the self-reported client from %j", (clientTags, expected) => {
+    const candidate = current("a".repeat(64), 100, clientTags);
+    const [result] = summarizeCurrentPackages(
+      [fetch(RELAY_A, [candidate])],
+      [RELAY_A],
+      PUBKEY,
+      200,
+    );
+    expect(result.client).toBe(expected);
+    expect(result.status).toBe("unvalidated-mls");
   });
   it.each(["AQIDBA", "AQIDBB==", "not base64!"])(
     "rejects noncanonical base64 %s",

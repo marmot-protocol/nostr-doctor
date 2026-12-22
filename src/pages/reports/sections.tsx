@@ -79,7 +79,8 @@ const REPORT_SECTIONS: ReportSectionDefinition<any>[] = [
   {
     name: "key-packages",
     label: "Marmot KeyPackages",
-    description: "Decodes and validates current kind 30443 KeyPackages",
+    description:
+      "We check whether people can invite this account to encrypted Marmot chats.",
     createLoader: createKeyPackagesLoader,
     Component: KeyPackagesContent,
   },

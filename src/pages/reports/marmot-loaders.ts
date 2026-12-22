@@ -2,7 +2,7 @@ import { verifySignedEvent } from "../../lib/marmot/verify-signed-event.ts";
 import type { User } from "applesauce-common/casts";
 import {
   relaySet,
-  matchFilter,
+  matchFilters,
   type NostrEvent,
   type Filter,
 } from "applesauce-core/helpers";
@@ -56,7 +56,7 @@ function outboxHints(user: User) {
 }
 
 /** Keep received events even if a relay errors or never sends EOSE. */
-export function requestRelayEvents(relayUrl: string, filter: Filter) {
+export function requestRelayEvents(relayUrl: string, ...filters: Filter[]) {
   const initial: RelayFetch = {
     relayUrl,
     events: [],
@@ -78,7 +78,7 @@ export function requestRelayEvents(relayUrl: string, filter: Filter) {
                   "auth-required: recipient authentication needed",
                 ),
             )
-          : relay.req(filter),
+          : relay.req(filters),
       ),
     );
   }).pipe(
@@ -88,7 +88,7 @@ export function requestRelayEvents(relayUrl: string, filter: Filter) {
       if (notification.kind === "N") {
         const event = notification.value;
         if (event === "EOSE") return { ...state, complete: true };
-        if (!isVerifiedEvent(event, filter))
+        if (!isVerifiedEvent(event, ...filters))
           return { ...state, invalidEvents: (state.invalidEvents ?? 0) + 1 };
         return state.events.some((existing) => existing.id === event.id)
           ? state
@@ -112,9 +112,12 @@ export function requestRelayEvents(relayUrl: string, filter: Filter) {
   );
 }
 
-export function isVerifiedEvent(event: NostrEvent, filter: Filter): boolean {
+export function isVerifiedEvent(
+  event: NostrEvent,
+  ...filters: Filter[]
+): boolean {
   try {
-    return verifySignedEvent(event) && matchFilter(filter, event);
+    return verifySignedEvent(event) && matchFilters(filters, event);
   } catch {
     return false;
   }

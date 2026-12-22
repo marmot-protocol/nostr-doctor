@@ -11,15 +11,17 @@ import {
   takeUntil,
   timer,
 } from "rxjs";
-import { LOOKUP_RELAYS } from "../../../lib/relay.ts";
+import { DEFAULT_RELAYS, LOOKUP_RELAYS } from "../../../lib/relay.ts";
 import { LOADER_TIMEOUT_MS } from "../../../lib/timeouts.ts";
 import { combineLatestByValue } from "../../../observable/operator/combine-latest-by-value.ts";
 import { discoverOutboxes, requestRelayEvents } from "../marmot-loaders.ts";
 import {
   CURRENT_KEY_PACKAGE_KIND,
   DELETE_EVENT_KIND,
+  groupKeyPackageDevices,
   summarizeCurrentPackages,
   type CurrentKeyPackage,
+  type KeyPackageDevice,
   type RelayFetch,
 } from "../marmot-diagnostics.ts";
 
@@ -29,20 +31,30 @@ export type KeyPackagesState = {
   nip65WriteRelays: string[];
   currentQueryRelays: string[];
   currentPackages: CurrentKeyPackage[];
+  devices: KeyPackageDevice[];
   incompleteRelays: string[];
 };
 
+/** Index relays rarely hold packages, so without a list try common relays. */
+const relaysToSearch = (outboxes: string[]) =>
+  relaySet(outboxes.length ? outboxes : DEFAULT_RELAYS, LOOKUP_RELAYS);
+
 export function createLoader(user: User) {
   const outboxes$ = discoverOutboxes(user);
-  const queryRelays$ = outboxes$.pipe(
-    map((outboxes) => relaySet(outboxes, LOOKUP_RELAYS)),
-  );
+  const queryRelays$ = outboxes$.pipe(map(relaysToSearch));
   const current$ = queryRelays$.pipe(
     combineLatestByValue((relay) =>
-      requestRelayEvents(relay, {
-        kinds: [CURRENT_KEY_PACKAGE_KIND, DELETE_EVENT_KIND],
-        authors: [user.pubkey],
-      }),
+      // Relays cap each filter, so other deletions must not crowd these out.
+      requestRelayEvents(
+        relay,
+        { kinds: [CURRENT_KEY_PACKAGE_KIND], authors: [user.pubkey] },
+        {
+          kinds: [DELETE_EVENT_KIND],
+          authors: [user.pubkey],
+          "#k": [String(CURRENT_KEY_PACKAGE_KIND)],
+        },
+        { kinds: [DELETE_EVENT_KIND], authors: [user.pubkey] },
+      ),
     ),
     startWith(new Map<string, RelayFetch>()),
     shareReplay(1),
@@ -74,16 +86,19 @@ export function createLoader(user: User) {
   }).pipe(
     map(({ outboxes, current, validations }): KeyPackagesState => {
       const fetches = [...current.values()];
+      const now = Math.floor(Date.now() / 1000);
+      const currentPackages = summarizeCurrentPackages(
+        fetches,
+        outboxes,
+        user.pubkey,
+        now,
+        validations,
+      );
       return {
         nip65WriteRelays: outboxes,
-        currentQueryRelays: relaySet(outboxes, LOOKUP_RELAYS),
-        currentPackages: summarizeCurrentPackages(
-          fetches,
-          outboxes,
-          user.pubkey,
-          Math.floor(Date.now() / 1000),
-          validations,
-        ),
+        currentQueryRelays: relaysToSearch(outboxes),
+        currentPackages,
+        devices: groupKeyPackageDevices(currentPackages, now),
         incompleteRelays: fetches
           .filter(
             (fetch) => !fetch.complete || fetch.error || fetch.invalidEvents,

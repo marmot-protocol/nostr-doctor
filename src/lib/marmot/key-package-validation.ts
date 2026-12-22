@@ -1,6 +1,5 @@
 import { verifySignedEvent } from "./verify-signed-event.ts";
-import { EventFactory } from "applesauce-core/event-factory";
-import { getEventHash, type NostrEvent } from "applesauce-core/helpers";
+import type { NostrEvent } from "applesauce-core/helpers";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import {
@@ -12,15 +11,22 @@ import {
   verifyLeafNodeSignatureKeyPackage,
 } from "ts-mls/diagnostics";
 import type { KeyPackage } from "ts-mls";
+import {
+  verifyProofV2,
+  verifyProofV3,
+  type ProofBinding,
+} from "./account-proof.ts";
 import { decodeDictionary, decodeComponentIds } from "./components.ts";
 import { equalBytes, suiteCrypto } from "./crypto.ts";
+import { hexId } from "./encoding.ts";
+import { checkWrapKey } from "./wrap-key.ts";
 import { MAX_KEY_PACKAGE_BYTES } from "./validation-types.ts";
 export { MAX_KEY_PACKAGE_BYTES } from "./validation-types.ts";
 
 export type ValidationCheck = {
   id: string;
   label: string;
-  status: "pass" | "fail" | "warning" | "unverified";
+  status: "pass" | "info" | "fail" | "warning" | "unverified";
   detail: string;
   remedy?: string;
 };
@@ -31,13 +37,29 @@ export type KeyPackageValidation = {
   keyPackageRef?: string;
   notBefore?: string;
   notAfter?: string;
+  /** True when the embedded MLS lifetime has ended. */
+  expired?: boolean;
   components?: number[];
+  /** Suites the signed leaf says its device supports. */
+  supportedCiphersuites?: number[];
   lastResort?: boolean;
 };
 export const MAX_KEY_PACKAGE_LIFETIME_SECONDS = 7_261_200n;
 export const KEY_PACKAGE_RENEWAL_NOTICE_SECONDS = 7n * 24n * 60n * 60n;
-const factory = new EventFactory();
-export const hexId = (id: number) => `0x${id.toString(16).padStart(4, "0")}`;
+const PROOF_V2 = 0x8009;
+const REINIT = 0x8010;
+const PROOF_V3 = 0x8011;
+const WRAP_KEY = 0x8014;
+/** Components whose owning documents allow them in GroupContext only. */
+const GROUP_ONLY_COMPONENTS = [
+  0x8001, 0x8002, 0x8003, 0x8004, 0x8005, 0x8006, 0x8007, 0x8008, 0x800b,
+  0x800c,
+];
+/** Superseded v1 proof, and capability markers that never carry a body. */
+const MARKER_EXTENSIONS = [0xf2f1, 0xf2d1, 0xf2d2, 0xf2d4, 0xf2e1, 0xf2e3];
+/** RFC 9420 section 13.5: recipients ignore these random filler values. */
+const isGrease = (id: number) =>
+  (id & 0x0f0f) === 0x0a0a && id >>> 8 === (id & 255) && id !== 0xfafa;
 const renew =
   "Open an up-to-date Marmot client and publish a fresh KeyPackage.";
 
@@ -162,6 +184,7 @@ export async function validatePublicKeyPackage(
   }
   result.ciphersuite = kp.cipherSuite;
   const leaf = kp.leafNode;
+  result.supportedCiphersuites = [...new Set(leaf.capabilities.ciphersuites)];
   const crypto = suiteCrypto(kp.cipherSuite);
   if (crypto) {
     await check(
@@ -232,6 +255,7 @@ export async function validatePublicKeyPackage(
   const after = leaf.lifetime.notAfter;
   result.notBefore = before.toString();
   result.notAfter = after.toString();
+  result.expired = after < BigInt(now);
   await check(
     "lifetime",
     "MLS lifetime",
@@ -276,33 +300,28 @@ export async function validatePublicKeyPackage(
       const carrier = leaf.extensions.find((e) => e.extensionType === 6);
       if (!carrier || !(carrier.extensionData instanceof Uint8Array))
         return false;
-      dictionary = decodeDictionary(carrier.extensionData);
-      const outer = kp.extensions.find((e) => e.extensionType === 6);
-      packageDictionary = outer
-        ? decodeDictionary(outer.extensionData)
-        : new Map();
-      // Known group-only/authorization components must not masquerade as leaf data.
-      const wrongLocation = (id: number) =>
-        id >= 0x8001 && id <= 0x800c && id !== 0x8009;
-      if (
-        [...dictionary.keys()].some(
-          (id) => [0, 4, 5].includes(id) || wrongLocation(id),
-        ) ||
-        [...packageDictionary.keys()].some(
-          (id) =>
-            [0, 1, 2, 3, 5].includes(id) || (id >= 0x8001 && id <= 0x800c),
-        )
-      )
-        return false;
-      const supported = dictionary.get(1);
+      const inner = (dictionary = decodeDictionary(carrier.extensionData));
+      const supported = inner.get(1);
       if (!supported) return false;
       result.components = decodeComponentIds(supported);
-      if (dictionary.has(2)) decodeComponentIds(dictionary.get(2)!);
-      result.lastResort = packageDictionary.has(4);
-      if (result.lastResort && packageDictionary.get(4)!.length !== 0)
-        return false;
+      const carrierOuter = kp.extensions.find((e) => e.extensionType === 6);
+      const outer = (packageDictionary = carrierOuter
+        ? decodeDictionary(carrierOuter.extensionData)
+        : new Map<number, Uint8Array>());
+      const marker = outer.get(4);
+      result.lastResort = marker?.length === 0;
+      // Ids 0x0000, 0x0002, 0x0003, 0x0005, withdrawn 0x800a and unassigned
+      // ids are opaque, as are 0x0001 in the package dictionary and 0x0004 in
+      // the leaf. Only ids with owning rules are placed here.
       return (
-        result.components.includes(1) && result.components.includes(0x8009)
+        (marker === undefined || result.lastResort) &&
+        ![...GROUP_ONLY_COMPONENTS, REINIT].some(
+          (id) => inner.has(id) || outer.has(id),
+        ) &&
+        !outer.has(PROOF_V2) &&
+        !outer.has(PROOF_V3) &&
+        result.components.includes(1) &&
+        result.components.includes(PROOF_V2)
       );
     },
     "Component dictionaries, support list and last-resort placement are well formed.",
@@ -328,15 +347,13 @@ export async function validatePublicKeyPackage(
         ) &&
         leaf.extensions.every(
           (e) =>
-            ![2, 3, 4, 5, 0xf2f1, 0xf2d1, 0xf2d2, 0xf2d4].includes(
-              e.extensionType,
-            ),
+            ![2, 3, 4, 5].includes(e.extensionType) &&
+            !MARKER_EXTENSIONS.includes(e.extensionType),
         ) &&
         kp.extensions.every(
           (e) =>
-            ![1, 2, 3, 4, 5, 0xf2f1, 0xf2d1, 0xf2d2, 0xf2d4].includes(
-              e.extensionType,
-            ),
+            ![1, 2, 3, 4, 5].includes(e.extensionType) &&
+            !MARKER_EXTENSIONS.includes(e.extensionType),
         )
       );
     },
@@ -350,11 +367,13 @@ export async function validatePublicKeyPackage(
       const matches = (name: string, values: number[]) => {
         const tags = event.tags.filter((t) => t[0] === name);
         const listed = tags[0]?.slice(1) ?? [];
+        const decoded = new Set(values.map(hexId));
+        // Clients may leave meaningless GREASE filler out of the public tag.
         return (
           tags.length === 1 &&
-          listed.length === new Set(values).size &&
           new Set(listed).size === listed.length &&
-          values.every((v) => listed.includes(hexId(v)))
+          listed.every((id) => decoded.has(id)) &&
+          values.every((v) => isGrease(v) || listed.includes(hexId(v)))
         );
       };
       // The transport advertises Marmot components, not necessarily the entire
@@ -386,54 +405,79 @@ export async function validatePublicKeyPackage(
     "Public capability tags disagree with the signed MLS data.",
   );
 
+  const usesV3 =
+    result.components?.includes(PROOF_V3) || dictionary?.has(PROOF_V3);
   if (crypto) {
+    const verifyProof = async (
+      id: number,
+      verify: (proof: Uint8Array, binding: ProofBinding) => Promise<boolean>,
+    ) => {
+      const proof = dictionary?.get(id);
+      if (!proof || !identity || !result.components?.includes(id)) return false;
+      return verify(proof, {
+        identity,
+        ciphersuite: kp.cipherSuite,
+        signatureScheme: crypto.scheme,
+        signatureKey: leaf.signaturePublicKey,
+      });
+    };
     await check(
       "account-proof",
       "Account identity proof v2",
-      async () => {
-        const proof = dictionary?.get(0x8009);
-        if (
-          !proof ||
-          proof.length !== 104 ||
-          !identity ||
-          !equalBytes(proof.subarray(0, 32), identity)
-        )
-          return false;
-        const timestamp = new DataView(
-          proof.buffer,
-          proof.byteOffset + 32,
-          8,
-        ).getBigUint64(0);
-        if (timestamp > BigInt(Number.MAX_SAFE_INTEGER)) return false;
-        const template = await factory.build({
-          kind: 450,
-          created_at: Number(timestamp),
-          tags: [
-            ["d", "marmot.account-identity-proof.v2"],
-            ["component", "0x8009"],
-            ["ciphersuite", hexId(kp.cipherSuite)],
-            ["signature_scheme", hexId(crypto.scheme)],
-            ["mls_signature_key", bytesToHex(leaf.signaturePublicKey)],
-          ],
-          content: "Authorize this MLS leaf key for my Marmot account",
-        });
-        const unsigned = { ...template, pubkey: bytesToHex(identity) };
-        return verifySignedEvent({
-          ...unsigned,
-          id: getEventHash(unsigned),
-          sig: bytesToHex(proof.subarray(40)),
-        });
-      },
+      () => verifyProof(PROOF_V2, verifyProofV2),
       "The account authorized this exact MLS leaf key and ciphersuite (v2 proof verifies).",
       "Account identity proof is missing, malformed, or does not authorize this leaf key.",
     );
+    if (usesV3)
+      await check(
+        "account-proof-v3",
+        "Post-quantum account identity proof v3",
+        () => verifyProof(PROOF_V3, verifyProofV3),
+        "The account authorized this MLS leaf key with both its Nostr key and an ML-DSA-44 key (v3 proof verifies).",
+        "The post-quantum identity proof is missing, unadvertised, malformed, or does not authorize this leaf key.",
+      );
   } else
     add(
       "account-proof",
-      "Account identity proof v2",
+      "Account identity proof",
       "unverified",
       "Cannot validate the proof's leaf-key binding for an unsupported ciphersuite.",
     );
+
+  const wrapKey = packageDictionary?.get(WRAP_KEY);
+  if (
+    wrapKey ||
+    dictionary?.has(WRAP_KEY) ||
+    result.components?.includes(WRAP_KEY)
+  ) {
+    const label = "Post-quantum invite wrap key";
+    try {
+      if (!wrapKey || dictionary?.has(WRAP_KEY))
+        throw new Error("Wrap key is absent or misplaced");
+      if (checkWrapKey(wrapKey))
+        add(
+          "wrap-key",
+          label,
+          "pass",
+          "The MLKEM768-X25519 key for post-quantum invite delivery is valid.",
+        );
+      else
+        add(
+          "wrap-key",
+          label,
+          "unverified",
+          "The invite wrap key uses a KEM this validator does not support.",
+        );
+    } catch {
+      add(
+        "wrap-key",
+        label,
+        "fail",
+        "The invite wrap key is advertised but missing, malformed, or in the wrong dictionary.",
+        renew,
+      );
+    }
+  }
 
   const missing = [0x8003, 0x8004, 0x800c].filter(
     (id) => !result.components?.includes(id),
@@ -450,9 +494,8 @@ export async function validatePublicKeyPackage(
     add(
       "last-resort",
       "Reusable package",
-      "warning",
-      "This is a last-resort package. Valid single-use packages are preferred when available.",
-      "Keep the publishing client online periodically to refresh its KeyPackages.",
+      "info",
+      "This is a last-resort package, so more than one invite can use it until the app replaces it.",
     );
   return result;
 }

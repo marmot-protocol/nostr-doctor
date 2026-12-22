@@ -9,6 +9,13 @@ import {
 } from "applesauce-core/helpers/event";
 import { getExpirationTimestamp } from "applesauce-core/helpers/expiration";
 import type { KeyPackageValidation } from "../../lib/marmot/key-package-validation.ts";
+import { deriveSuiteSlot } from "../../lib/marmot/publication-slot.ts";
+import {
+  CLASSICAL_SUITE,
+  isMarmotSuite,
+  POST_QUANTUM_SUITE,
+  referenceHexLength,
+} from "../../lib/marmot/suites.ts";
 
 export const CURRENT_KEY_PACKAGE_KIND = 30443;
 export const CURRENT_INBOX_RELAYS_KIND = 10050;
@@ -17,6 +24,11 @@ export const GIFT_WRAP_KIND = 1059;
 export const DELETE_EVENT_KIND = 5;
 export const LEGACY_KEY_PACKAGE_KIND = 443;
 export const LEGACY_KEY_PACKAGE_RELAYS_KIND = 10051;
+
+/** A package published longer ago than this no longer counts as fresh. */
+export const KEY_PACKAGE_FRESHNESS_SECONDS = 2_592_000;
+/** Most devices of one account that a single invite can add. */
+export const MAX_INVITED_DEVICES = 20;
 
 export type RelayFetch = {
   relayUrl: string;
@@ -30,6 +42,7 @@ export type RelayFetch = {
 export type CurrentPackageStatus =
   | "valid"
   | "invalid-mls"
+  | "expired"
   | "deletion-requested"
   | "relay-expired"
   | "malformed"
@@ -51,6 +64,22 @@ export type CurrentKeyPackage = {
   detail: string;
   mls?: KeyPackageValidation;
   selected: boolean;
+  /** Another publication in the same slot is newer, and this one is not used. */
+  superseded: boolean;
+};
+
+/** One logical device: its primary slot and any suite slots paired with it,
+ * or a single slot that pairs with nothing. */
+export type KeyPackageDevice = {
+  slot: string;
+  packages: CurrentKeyPackage[];
+  createdAt: number;
+  fresh: boolean;
+  /** Among the devices an invite may add at once. */
+  withinInviteLimit: boolean;
+  /** A fresh classical package, which every existing classical group needs. */
+  standard: boolean;
+  postQuantum: boolean;
 };
 
 function latestFirst(a: NostrEvent, b: NostrEvent): number {
@@ -60,6 +89,14 @@ function latestFirst(a: NostrEvent, b: NostrEvent): number {
 
 function tagValue(event: NostrEvent, name: string): string | null {
   return event.tags.find((tag) => tag[0] === name)?.[1] ?? null;
+}
+
+/** Self-reported display text. Out-of-profile tags count as no tag at all. */
+function clientName(event: NostrEvent): string | null {
+  const tags = event.tags.filter((tag) => tag[0] === "client");
+  const name = tags[0]?.[1];
+  if (tags.length !== 1 || !name || /\p{Surrogate}/u.test(name)) return null;
+  return new TextEncoder().encode(name).length <= 64 ? name : null;
 }
 
 function hasCanonicalBase64(value: string): boolean {
@@ -90,20 +127,67 @@ export function collapseCurrentReplacements(
   return [...byAddress.values()].sort(latestFirst);
 }
 
+const exactTargets = new WeakMap<NostrEvent, Set<string>>();
+
+/** Event ids and addresses a request names, read once however often it is used. */
+function deletionTargets(deletion: NostrEvent): Set<string> {
+  let targets = exactTargets.get(deletion);
+  if (!targets) {
+    targets = new Set([
+      ...getDeleteIds(deletion),
+      ...getDeleteAddressStrings(deletion),
+    ]);
+    exactTargets.set(deletion, targets);
+  }
+  return targets;
+}
+
+const derivedTargets = new WeakMap<NostrEvent, Map<number, Set<string>>>();
+
+/** Slots derived from every slot a request names. Requests are untrusted and
+ * can name thousands, so each is hashed once per suite, not once per check. */
+function derivedDeletionTargets(deletion: NostrEvent, suite: number) {
+  const bySuite = derivedTargets.get(deletion) ?? new Map();
+  derivedTargets.set(deletion, bySuite);
+  let slots: Set<string> | undefined = bySuite.get(suite);
+  if (!slots) {
+    const prefix = `${CURRENT_KEY_PACKAGE_KIND}:${deletion.pubkey}:`;
+    slots = new Set();
+    for (const target of deletionTargets(deletion)) {
+      if (!target.startsWith(prefix)) continue;
+      const slot = deriveSuiteSlot(target.slice(prefix.length), suite);
+      if (slot) slots.add(slot);
+    }
+    bySuite.set(suite, slots);
+  }
+  return slots;
+}
+
+/**
+ * An address request for a primary slot also covers the slots derived from it,
+ * so pass the decoded ciphersuite when it is known. Derivation is limited to
+ * suites Doctor recognizes; others are covered when a request names their slot.
+ */
 export function deletionTargetsEvent(
   deletion: NostrEvent,
   event: NostrEvent,
+  ciphersuite?: number,
 ): boolean {
   if (deletion.kind !== DELETE_EVENT_KIND || deletion.pubkey !== event.pubkey) {
     return false;
   }
 
+  if (deletionTargets(deletion).has(event.id)) return true;
   const address = getReplaceableAddress(event);
+  if (address === null || deletion.created_at < event.created_at) return false;
+  if (deletionTargets(deletion).has(address)) return true;
   return (
-    getDeleteIds(deletion).includes(event.id) ||
-    (deletion.created_at >= event.created_at &&
-      address !== null &&
-      getDeleteAddressStrings(deletion).includes(address))
+    ciphersuite !== undefined &&
+    ciphersuite !== CLASSICAL_SUITE &&
+    referenceHexLength(ciphersuite) !== undefined &&
+    derivedDeletionTargets(deletion, ciphersuite).has(
+      getReplaceableIdentifier(event),
+    )
   );
 }
 
@@ -121,14 +205,8 @@ function validateCurrentMetadata(
     };
   }
 
-  // Current transport profile: no encoding negotiation or per-package relays.
+  // Unlisted tags, including obsolete `encoding` and `relays`, are ignored.
   // https://github.com/marmot-protocol/marmot/blob/master/transports/nostr.md
-  if (event.tags.some((tag) => tag[0] === "encoding" || tag[0] === "relays")) {
-    return {
-      status: "malformed",
-      detail: "legacy encoding/relays tags are not part of current KeyPackages",
-    };
-  }
   if (!hasCanonicalBase64(event.content)) {
     return {
       status: "malformed",
@@ -151,13 +229,6 @@ function validateCurrentMetadata(
       detail: "d must be a 32-byte lowercase hex publication slot",
     };
   }
-  if (!/^(?:[0-9a-f]{2})+$/.test(tagValue(event, "i")!)) {
-    return {
-      status: "malformed",
-      detail: "i must be a lowercase hex KeyPackageRef",
-    };
-  }
-
   const idLists = new Map<string, string[]>();
   for (const name of [
     "mls_ciphersuite",
@@ -185,6 +256,19 @@ function validateCurrentMetadata(
       status: "malformed",
       detail:
         "missing required account-identity-proof.v2 component advertisement (0x8009)",
+    };
+  }
+  const reference = tagValue(event, "i")!;
+  const referenceLength = referenceHexLength(
+    parseInt(idLists.get("mls_ciphersuite")![0], 16),
+  );
+  if (
+    !/^(?:[0-9a-f]{2}){1,64}$/.test(reference) ||
+    (referenceLength && reference.length !== referenceLength)
+  ) {
+    return {
+      status: "malformed",
+      detail: "i must be a lowercase hex KeyPackageRef of its suite's length",
     };
   }
   const protocolVersion = tagValue(event, "mls_protocol_version");
@@ -253,7 +337,12 @@ export function summarizeCurrentPackages(
     if (validation.status === "unvalidated-mls" && mls) {
       status =
         mls.status === "invalid"
-          ? "invalid-mls"
+          ? mls.expired &&
+            mls.checks.every(
+              (check) => check.status !== "fail" || check.id === "lifetime",
+            )
+            ? "expired"
+            : "invalid-mls"
           : mls.status === "valid"
             ? "valid"
             : "unvalidated-mls";
@@ -264,8 +353,17 @@ export function summarizeCurrentPackages(
               (check) =>
                 check.status === "fail" || check.status === "unverified",
             )?.detail ?? detail);
+      if (status === "valid" && !isMarmotSuite(mls.ciphersuite)) {
+        status = "unsupported-mls";
+        detail =
+          "a valid MLS package, but Marmot groups do not use its ciphersuite";
+      }
     }
-    if (deletions.some((deletion) => deletionTargetsEvent(deletion, event))) {
+    if (
+      deletions.some((deletion) =>
+        deletionTargetsEvent(deletion, event, mls?.ciphersuite),
+      )
+    ) {
       status = "deletion-requested";
       detail =
         "a signed kind 5 deletion request targets this publication; it is still retrievable on the listed relays";
@@ -290,7 +388,7 @@ export function summarizeCurrentPackages(
       id: event.id,
       event,
       publicationSlot: getReplaceableIdentifier(event),
-      client: tagValue(event, "client"),
+      client: clientName(event),
       createdAt: event.created_at,
       foundOnRelays,
       missingFromRelays,
@@ -299,6 +397,7 @@ export function summarizeCurrentPackages(
       detail,
       mls,
       selected: false,
+      superseded: false,
     };
   });
   // Select the freshest VALID publication within a slot. Retain broken newer
@@ -316,7 +415,143 @@ export function summarizeCurrentPackages(
       selectedSlots.add(address);
     }
   }
+  const seenSlots = new Set<string>();
+  for (const pkg of packages) {
+    pkg.superseded = !pkg.selected && seenSlots.has(pkg.publicationSlot);
+    seenSlots.add(pkg.publicationSlot);
+  }
   return packages;
+}
+
+/** Invite ranking: single-use first, then newest, then lower KeyPackageRef. */
+function byInviteRank(a: CurrentKeyPackage, b: CurrentKeyPackage): number {
+  return (
+    Number(a.mls?.lastResort ?? false) - Number(b.mls?.lastResort ?? false) ||
+    b.createdAt - a.createdAt ||
+    (a.mls?.keyPackageRef ?? "").localeCompare(b.mls?.keyPackageRef ?? "")
+  );
+}
+
+/** Published recently enough for an invite to pick it. */
+export const isFreshPackage = (pkg: CurrentKeyPackage, now: number) =>
+  now - pkg.createdAt <= KEY_PACKAGE_FRESHNESS_SECONDS;
+
+/** Group each slot's selected package into the devices an inviter would see. */
+export function groupKeyPackageDevices(
+  packages: CurrentKeyPackage[],
+  now: number,
+): KeyPackageDevice[] {
+  const candidates = packages.filter((pkg) => pkg.selected);
+  const groups = new Map<string, CurrentKeyPackage[]>();
+  for (const pkg of candidates)
+    if (pkg.mls?.ciphersuite === CLASSICAL_SUITE)
+      groups.set(pkg.publicationSlot, [pkg]);
+  const primaries = [...groups.values()].map(([primary]) => primary);
+  const secondaries = candidates.filter(
+    (pkg) => pkg.mls?.ciphersuite !== CLASSICAL_SUITE,
+  );
+  const primaryOf = new Map<string, string>();
+  for (const suite of new Set(secondaries.map((pkg) => pkg.mls!.ciphersuite!)))
+    for (const { mls, publicationSlot } of primaries)
+      if (mls?.supportedCiphersuites?.includes(suite))
+        primaryOf.set(
+          `${suite}:${deriveSuiteSlot(publicationSlot, suite)}`,
+          publicationSlot,
+        );
+  for (const pkg of secondaries) {
+    const primary = primaryOf.get(
+      `${pkg.mls!.ciphersuite}:${pkg.publicationSlot}`,
+    );
+    if (primary) groups.get(primary)!.push(pkg);
+    else groups.set(pkg.publicationSlot, [pkg]);
+  }
+
+  return [...groups]
+    .map(([slot, members]) => {
+      const fresh = members.filter((pkg) => isFreshPackage(pkg, now));
+      return {
+        slot,
+        members,
+        fresh,
+        standard: fresh.some((pkg) => pkg.mls?.ciphersuite === CLASSICAL_SUITE),
+        best: [...(fresh.length ? fresh : members)].sort(byInviteRank)[0],
+      };
+    })
+    .sort(
+      (a, b) =>
+        Number(b.fresh.length > 0) - Number(a.fresh.length > 0) ||
+        // Standard chats skip the rest, which must not use up their places.
+        Number(b.standard) - Number(a.standard) ||
+        byInviteRank(a.best, b.best),
+    )
+    .map(({ slot, members, fresh, standard }, index) => ({
+      slot,
+      packages: members,
+      createdAt: Math.max(...members.map((pkg) => pkg.createdAt)),
+      fresh: fresh.length > 0,
+      withinInviteLimit: index < MAX_INVITED_DEVICES,
+      standard,
+      postQuantum: fresh.some(
+        (pkg) => pkg.mls?.ciphersuite === POST_QUANTUM_SUITE,
+      ),
+    }));
+}
+
+/**
+ * Slots to delete with a device's slot. Requests that name only a primary slot
+ * leave derived slots on relays, so each known derived slot is listed as well,
+ * and so is one its primary package supports but no relay has shown us.
+ */
+export function slotsRemovedWith(
+  slot: string,
+  packages: CurrentKeyPackage[],
+): string[] {
+  const suites = new Set<number>();
+  for (const { mls } of packages)
+    if (mls?.ciphersuite !== undefined && mls.ciphersuite !== CLASSICAL_SUITE)
+      suites.add(mls.ciphersuite);
+  const bySuite = new Map(
+    [...suites].map((suite) => [suite, deriveSuiteSlot(slot, suite)]),
+  );
+  const derived = packages
+    .filter(
+      ({ mls, publicationSlot }) =>
+        mls?.ciphersuite !== undefined &&
+        bySuite.get(mls.ciphersuite) === publicationSlot,
+    )
+    .map((pkg) => pkg.publicationSlot);
+  const supported = packages.some(
+    ({ mls, publicationSlot }) =>
+      publicationSlot === slot &&
+      mls?.ciphersuite === CLASSICAL_SUITE &&
+      mls.supportedCiphersuites?.includes(POST_QUANTUM_SUITE),
+  );
+  const expected = supported && deriveSuiteSlot(slot, POST_QUANTUM_SUITE);
+  return [...new Set([slot, ...derived, ...(expected ? [expected] : [])])];
+}
+
+/**
+ * Turns chosen devices and single packages into one request per slot, plus
+ * exact requests for packages no slot request covers. A slot request only
+ * reaches packages dated up to `now`, so later-dated ones are named exactly.
+ */
+export function planRemovals(
+  deviceSlots: Iterable<string>,
+  packageIds: ReadonlySet<string>,
+  packages: CurrentKeyPackage[],
+  now: number,
+): { slots: string[]; ids: string[] } {
+  const slots = new Set(
+    [...deviceSlots].flatMap((slot) => slotsRemovedWith(slot, packages)),
+  );
+  const ids = packages
+    .filter((pkg) =>
+      slots.has(pkg.publicationSlot)
+        ? pkg.createdAt > now
+        : packageIds.has(pkg.id),
+    )
+    .map((pkg) => pkg.id);
+  return { slots: [...slots], ids };
 }
 
 /** Validate before connection normalization; signed relay metadata is never rewritten. */
