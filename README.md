@@ -35,11 +35,15 @@ Nostr Doctor is a guided diagnostic and repair tool for Nostr users. Enter a pub
 - **Profile Fixes:**
   - Image optimization: Resize to 128px? WebP conversion, detect 10MB bloat.
   - Bad JSON/encoding validation.
+  - Compares each relay's copies of the profile and lists with the newest signed ones. Sends updates only to relays that need them and reports what each relay answered.
   - Key packages: Broad relay fetch + count.
 
 - **NIP-05/Well-Known:**
+  - Checks the NIP-05 address against its domain and distinguishes an address that is not listed or points to another account from one that could not be checked from the browser. Offers to remove a broken address.
   - Relay drift detection (vs. dedicated lists).
   - Recommend removal (rarely used).
+
+- **Backup:** Downloads the account's signed public events as a JSON array. Encrypted list content stays encrypted, and the private key is never included.
 
 - **Blossom Servers:** Validate domain (no path), offline checks.
 

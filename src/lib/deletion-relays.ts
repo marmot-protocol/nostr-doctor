@@ -4,6 +4,7 @@ import {
   type NostrEvent,
 } from "applesauce-core/helpers";
 import { isMarmotRelayUrl } from "../pages/reports/marmot-diagnostics.ts";
+import { rememberAccepted } from "./accepted-events.ts";
 import { DEFAULT_RELAYS, LOOKUP_RELAYS, pool } from "./relay.ts";
 import {
   GENERAL_LIST_KIND,
@@ -74,6 +75,7 @@ export async function publishReportEvent(
       .filter((response) => response.ok)
       .map((response) => response.from),
   );
+  rememberAccepted(accepted, event);
   const missing = required.filter((relay) => !accepted.includes(relay));
   if (missing.length)
     throw new Error(

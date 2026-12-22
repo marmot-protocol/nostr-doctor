@@ -27,6 +27,21 @@ export const OUTBOX_LOAD_TIMEOUT_MS = 8_000;
 export const RELAY_REQUEST_TIMEOUT_MS = 8_000;
 
 /**
+ * How long the relay copy check waits for the subject's relay list before it
+ * starts with the lookup relays alone.
+ */
+export const COPIES_OUTBOX_WAIT_MS = 4_000;
+
+/** How long to wait for a NIP-05 server, including reading its answer. */
+export const NIP05_TIMEOUT_MS = 6_000;
+
+/**
+ * How long the profile check keeps listening for a newer profile after the
+ * first copy arrives, because the fastest relay may hold an old one.
+ */
+export const PROFILE_SETTLE_MS = 1_000;
+
+/**
  * Cap for the relay list checks. They find the lists, then the copies on the
  * account's own relays, then probe every listed relay.
  */
@@ -38,9 +53,8 @@ export const RELAY_LIST_TIMEOUT_MS = 25_000;
 export const LOADER_TIMEOUT_MS = 30_000;
 
 /**
- * Hard cap on the full broadcast operation. If publishing all metadata events
- * to all relays has not completed within this window, the report advances
- * automatically.
+ * How long to wait for one relay to connect and answer a published event.
+ * Sends run in parallel, so this also bounds a whole broadcast.
  */
 export const BROADCAST_TIMEOUT_MS = 25_000;
 

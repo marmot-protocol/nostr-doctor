@@ -18,6 +18,7 @@ import {
 } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { draftEvents$ } from "../lib/draftEvents.ts";
+import { supersedeStored } from "../lib/supersede.ts";
 import { factory } from "../lib/factory.ts";
 import { pagePath } from "../lib/routing.ts";
 import { eventStore } from "../lib/store.ts";
@@ -128,7 +129,12 @@ export function ReportProvider({ pages, children }: ReportProviderProps) {
 
   const outboxes = use$(() => subjectUser?.outboxes$, [subjectUser]);
   const publish = useCallback(
-    async (template: EventTemplate) => {
+    async (edit: EventTemplate) => {
+      const template = supersedeStored(edit, (kind, identifier) =>
+        subjectPubkey
+          ? eventStore.getReplaceable(kind, subjectPubkey, identifier)
+          : undefined,
+      );
       if (account === null) {
         // No signer — fake-stamp the event so the store accepts it, then store
         // the canonical version returned by eventStore.add() in draftEvents$.

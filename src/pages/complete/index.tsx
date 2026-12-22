@@ -9,6 +9,7 @@ import {
 } from "../../lib/sectionOutcomes.ts";
 import { manager } from "../../lib/accounts.ts";
 import doctorLogo from "../../assets/nostr-doctor.webp";
+import BackupDownload from "../../components/BackupDownload.tsx";
 import Footer from "../../components/Footer.tsx";
 import SelfView from "./SelfView.tsx";
 import ReadOnlyView from "./ReadOnlyView.tsx";
@@ -95,6 +96,10 @@ function CompleteView() {
             />
           )}
         </div>
+
+        {originalSubjectPubkey && (
+          <BackupDownload pubkey={originalSubjectPubkey} />
+        )}
       </div>
       <Footer />
     </div>

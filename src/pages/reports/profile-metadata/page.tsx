@@ -2,8 +2,15 @@ import { useEffect, useState } from "react";
 import { setContent } from "applesauce-core/operations";
 import { eventStore } from "../../../lib/store.ts";
 import { factory } from "../../../lib/factory.ts";
+import { shortValue } from "../../../lib/profile-value.ts";
 import type { SectionProps } from "../accordion-types.ts";
-import type { ProfileMetadataState } from "./loader.ts";
+import { AddressCheck } from "./address-check.tsx";
+import { parseProfileContent, type ProfileMetadataState } from "./loader.ts";
+import {
+  addressNeedsAttention,
+  profileOutcome,
+  type ProfileProgress,
+} from "./outcome.ts";
 
 // ---------------------------------------------------------------------------
 // Standard fields
@@ -23,6 +30,9 @@ const STANDARD_FIELDS = new Set([
   "lud16",
   "languages",
 ]);
+
+/** How much of an unreadable profile is shown. */
+const MAX_RAW_SHOWN = 500;
 
 const FIELD_LABELS: Record<string, string> = {
   name: "Name",
@@ -46,8 +56,8 @@ const FIELD_LABELS: Record<string, string> = {
 function ReadOnlyBanner() {
   return (
     <div className="bg-info/10 border border-info/30 rounded-xl p-3 text-xs text-info">
-      You're viewing someone else's account. This fix will be queued as a draft
-      — sign in as this account to publish it.
+      You're viewing someone else's account. This fix will be queued as a draft.
+      Sign in as this account to publish it.
     </div>
   );
 }
@@ -71,10 +81,6 @@ function ProfileFieldRow({
   isNonStandard: boolean;
   willRemove: boolean;
 }) {
-  function truncate(v: unknown, max = 100): string {
-    const str = typeof v === "object" ? JSON.stringify(v) : String(v);
-    return str.length > max ? str.slice(0, max) + "…" : str;
-  }
   return (
     <div
       className={[
@@ -105,7 +111,7 @@ function ProfileFieldRow({
             : "text-base-content/80",
         ].join(" ")}
       >
-        {truncate(value)}
+        {shortValue(value)}
       </span>
       {willRemove && (
         <span className="text-[10px] text-error shrink-0 self-start pt-0.5">
@@ -127,10 +133,6 @@ function FieldSelectRow({
   checked: boolean;
   onChange: (key: string, checked: boolean) => void;
 }) {
-  function truncate(v: unknown, max = 100): string {
-    const str = typeof v === "object" ? JSON.stringify(v) : String(v);
-    return str.length > max ? str.slice(0, max) + "…" : str;
-  }
   return (
     <label className="flex items-start gap-3 rounded-xl border border-error/20 bg-error/5 p-3 cursor-pointer hover:bg-error/10 transition-colors">
       <input
@@ -144,7 +146,7 @@ function FieldSelectRow({
           {fieldKey}
         </span>
         <span className="text-xs text-base-content/50 break-all">
-          {truncate(value)}
+          {shortValue(value)}
         </span>
       </div>
     </label>
@@ -170,8 +172,7 @@ export function ReportContent({
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [publishing, setPublishing] = useState(false);
-  const [publishedReadOnly, setPublishedReadOnly] = useState(false);
-  const [done, setDone] = useState(false);
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [advanced, setAdvanced] = useState(false);
 
@@ -184,15 +185,24 @@ export function ReportContent({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoading]);
 
+  const progress: ProfileProgress = {
+    fields: state?.nonStandardFields.map(([k]) => k) ?? [],
+    removed,
+    nip05: state?.nip05 ?? { status: "none" },
+    queued: isReadOnly,
+  };
+
   const profileClean =
     !isLoading &&
-    state?.event !== null &&
-    (state?.nonStandardFields.length ?? 0) === 0;
+    state !== undefined &&
+    state.content !== null &&
+    progress.fields.length === 0 &&
+    !addressNeedsAttention(progress);
 
   useEffect(() => {
     if (profileClean && !advanced) {
       setAdvanced(true);
-      onDone({ status: "clean", summary: "No non-standard fields" });
+      onDone(profileOutcome(progress));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profileClean]);
@@ -204,10 +214,18 @@ export function ReportContent({
     try {
       const existing = eventStore.getReplaceable(0, subject.pubkey);
       if (!existing) throw new Error("Could not find your profile event.");
-      const currentContent = JSON.parse(existing.content) as Record<
-        string,
-        unknown
-      >;
+      const currentContent = parseProfileContent(existing.content);
+      // The verdict only applies to the address that was checked.
+      if (
+        !currentContent ||
+        (keysToRemove.has("nip05") &&
+          currentContent.nip05 !== undefined &&
+          shortValue(currentContent.nip05, Infinity) !==
+            shortValue(state?.content?.nip05, Infinity))
+      )
+        throw new Error(
+          "The profile changed after this check ran. Reload the page and try again.",
+        );
       const cleaned = Object.fromEntries(
         Object.entries(currentContent).filter(([k]) => !keysToRemove.has(k)),
       );
@@ -216,23 +234,10 @@ export function ReportContent({
         setContent(JSON.stringify(cleaned)),
       );
       await publishEvent(draft);
-      if (isReadOnly) {
-        setPublishedReadOnly(true);
-        const removed = [...keysToRemove];
-        onDone({
-          status: "fixed",
-          summary: `${removed.length} non-standard ${removed.length === 1 ? "field" : "fields"} queued for removal`,
-          detail: removed,
-        });
-      } else {
-        setDone(true);
-        const removed = [...keysToRemove];
-        onDone({
-          status: "fixed",
-          summary: `${removed.length} non-standard ${removed.length === 1 ? "field" : "fields"} removed`,
-          detail: removed,
-        });
-      }
+      const nextRemoved = new Set([...removed, ...keysToRemove]);
+      setRemoved(nextRemoved);
+      setAdvanced(true);
+      onDone(profileOutcome({ ...progress, removed: nextRemoved }));
     } catch (e) {
       setError(
         e instanceof Error ? e.message : "Failed to build profile event.",
@@ -253,9 +258,26 @@ export function ReportContent({
 
   if (isLoading) {
     return (
-      <div className="flex items-center gap-3 py-2">
-        <span className="loading loading-spinner loading-sm text-primary" />
-        <p className="text-sm text-base-content/60">Loading profile…</p>
+      <div className="flex flex-col gap-4 py-2">
+        <div className="flex items-center gap-3">
+          <span className="loading loading-spinner loading-sm text-primary" />
+          <p className="text-sm text-base-content/60">
+            {state?.nip05.status === "checking"
+              ? "Checking Nostr address"
+              : "Loading profile…"}
+          </p>
+        </div>
+        {!isDoneSection && (
+          <button
+            className="btn btn-ghost btn-sm w-full"
+            onClick={() => {
+              onDone({ status: "skipped", summary: "Skipped" });
+              onContinue();
+            }}
+          >
+            Skip
+          </button>
+        )}
       </div>
     );
   }
@@ -282,20 +304,77 @@ export function ReportContent({
     );
   }
 
-  const fullContent = (() => {
-    try {
-      return JSON.parse(state!.event!.content) as Record<string, unknown>;
-    } catch {
-      return {};
-    }
-  })();
-  const nonStandardFields = state?.nonStandardFields ?? [];
+  if (!state?.content) {
+    const raw = state?.event?.content ?? "";
+    return (
+      <div className="flex flex-col gap-4 py-2">
+        <div className="bg-warning/10 border border-warning/30 rounded-xl p-4 flex flex-col gap-2">
+          <p className="text-sm font-medium text-base-content">
+            Profile can't be read
+          </p>
+          <p className="text-xs text-base-content/70">
+            {
+              "The latest saved profile is damaged or in the wrong format, so apps can't show the name or picture. Open the profile in a Nostr app, check the details, and save it again to replace it."
+            }
+          </p>
+          {raw !== "" && (
+            <details className="text-xs text-base-content/60">
+              <summary className="cursor-pointer">What was found</summary>
+              <p className="font-mono break-all whitespace-pre-wrap mt-2">
+                {raw.length > MAX_RAW_SHOWN
+                  ? `${raw.slice(0, MAX_RAW_SHOWN)}…`
+                  : raw}
+              </p>
+            </details>
+          )}
+        </div>
+        {!isDoneSection && (
+          <button
+            className="btn btn-primary btn-sm w-full"
+            onClick={() => {
+              onDone({
+                status: "error",
+                summary: "Profile unreadable",
+              });
+              onContinue();
+            }}
+          >
+            Continue
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  const fullContent = state.content;
+  const nonStandardFields = state.nonStandardFields;
+  const fieldsHandled = progress.fields.some((key) => removed.has(key));
+
+  const errorBanner = error && (
+    <div
+      role="alert"
+      className="bg-error/10 border border-error/30 rounded-xl p-3 text-xs text-error"
+    >
+      {error}
+    </div>
+  );
+  const addressCheck = (
+    <AddressCheck
+      result={state.nip05}
+      value={fullContent.nip05}
+      removed={removed.has("nip05")}
+      isReadOnly={isReadOnly}
+      publishing={publishing}
+      onRemove={() => handlePublish(new Set(["nip05"]))}
+    />
+  );
+  function handleContinue() {
+    onDone(profileOutcome(progress));
+    onContinue();
+  }
 
   // Published (signed-in)
-  if (done) {
-    const removedKeys = nonStandardFields.map(([k]: [string, unknown]) =>
-      String(k),
-    );
+  if (fieldsHandled && !isReadOnly) {
     return (
       <div className="flex flex-col gap-4 py-2">
         <div className="flex items-center gap-2 text-success">
@@ -314,25 +393,26 @@ export function ReportContent({
           </svg>
           <p className="text-sm font-medium">Profile published successfully</p>
         </div>
-        {removedKeys.length > 0 && (
-          <div className="rounded-xl border border-base-200 px-4 py-1">
-            {Object.entries(fullContent)
-              .filter(([k]) => !removedKeys.includes(k))
-              .map(([key, value]) => (
-                <ProfileFieldRow
-                  key={key}
-                  label={FIELD_LABELS[key] ?? key}
-                  value={value}
-                  isNonStandard={!STANDARD_FIELDS.has(key)}
-                  willRemove={false}
-                />
-              ))}
-          </div>
-        )}
+        <div className="rounded-xl border border-base-200 px-4 py-1">
+          {Object.entries(fullContent)
+            .filter(([k]) => !removed.has(k))
+            .map(([key, value]) => (
+              <ProfileFieldRow
+                key={key}
+                label={FIELD_LABELS[key] ?? key}
+                value={value}
+                isNonStandard={!STANDARD_FIELDS.has(key)}
+                willRemove={false}
+              />
+            ))}
+        </div>
+        {addressCheck}
+        {errorBanner}
         {!isDoneSection && (
           <button
             className="btn btn-primary btn-sm w-full"
             onClick={onContinue}
+            disabled={publishing}
           >
             Continue
           </button>
@@ -342,8 +422,7 @@ export function ReportContent({
   }
 
   // Read-only queued state
-  if (publishedReadOnly) {
-    const removedKeys = [...selected];
+  if (fieldsHandled) {
     return (
       <div className="flex flex-col gap-3 py-2">
         <QueuedBanner />
@@ -351,20 +430,23 @@ export function ReportContent({
           The following fields will be removed when the draft is published:
         </p>
         <div className="rounded-xl border border-base-200 px-4 py-1">
-          {removedKeys.map((key) => (
+          {[...removed].map((key) => (
             <ProfileFieldRow
               key={key}
               label={FIELD_LABELS[key] ?? key}
               value={fullContent[key]}
-              isNonStandard={true}
+              isNonStandard={!STANDARD_FIELDS.has(key)}
               willRemove={true}
             />
           ))}
         </div>
+        {addressCheck}
+        {errorBanner}
         {!isDoneSection && (
           <button
             className="btn btn-primary btn-sm w-full"
             onClick={onContinue}
+            disabled={publishing}
           >
             Continue
           </button>
@@ -373,13 +455,16 @@ export function ReportContent({
     );
   }
 
-  // All-clear
-  if (profileClean) {
+  // No non-standard fields
+  if (nonStandardFields.length === 0) {
     const presentFields = Object.entries(fullContent).filter(
       ([, v]) => v != null && v !== "",
     );
     return (
       <div className="flex flex-col gap-3 py-2">
+        {addressCheck}
+        {addressNeedsAttention(progress) && isReadOnly && <ReadOnlyBanner />}
+        {errorBanner}
         <div className="flex items-center gap-2 text-success">
           <svg
             className="size-4 shrink-0"
@@ -394,9 +479,7 @@ export function ReportContent({
               d="M5 13l4 4L19 7"
             />
           </svg>
-          <p className="text-sm font-medium">
-            No non-standard fields — profile is clean
-          </p>
+          <p className="text-sm font-medium">No non-standard fields</p>
         </div>
         {presentFields.length > 0 && (
           <>
@@ -410,7 +493,7 @@ export function ReportContent({
                   label={FIELD_LABELS[key] ?? key}
                   value={value}
                   isNonStandard={!STANDARD_FIELDS.has(key)}
-                  willRemove={false}
+                  willRemove={removed.has(key)}
                 />
               ))}
             </div>
@@ -423,7 +506,8 @@ export function ReportContent({
         {!isDoneSection && (
           <button
             className="btn btn-primary btn-sm w-full"
-            onClick={onContinue}
+            onClick={handleContinue}
+            disabled={publishing}
           >
             Continue
           </button>
@@ -438,6 +522,7 @@ export function ReportContent({
 
   return (
     <div className="flex flex-col gap-5 py-2">
+      {addressCheck}
       <div>
         <p className="text-xs font-medium text-base-content/50 mb-2">
           Current profile fields
@@ -457,7 +542,7 @@ export function ReportContent({
                   label={FIELD_LABELS[key] ?? key}
                   value={value}
                   isNonStandard={false}
-                  willRemove={false}
+                  willRemove={removed.has(key)}
                 />
               ))}
           {nonStandardFields.map(([key, value]: [string, unknown]) => (
@@ -497,11 +582,7 @@ export function ReportContent({
       </div>
 
       {isReadOnly && <ReadOnlyBanner />}
-      {error && (
-        <div className="bg-error/10 border border-error/30 rounded-xl p-3 text-xs text-error">
-          {error}
-        </div>
-      )}
+      {errorBanner}
 
       <div className="flex flex-col gap-2">
         <div className="flex gap-2">
@@ -532,13 +613,7 @@ export function ReportContent({
         </div>
         <button
           className="btn btn-ghost btn-sm w-full"
-          onClick={() => {
-            onDone({
-              status: "skipped",
-              summary: `${nonStandardFields.length} non-standard ${nonStandardFields.length === 1 ? "field" : "fields"} left`,
-            });
-            onContinue();
-          }}
+          onClick={handleContinue}
           disabled={publishing}
         >
           Skip
