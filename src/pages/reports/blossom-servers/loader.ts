@@ -14,19 +14,25 @@ import {
   BLOSSOM_SERVER_LIST_KIND,
   getBlossomServersFromList,
 } from "applesauce-common/helpers/blossom";
-import { relaySet } from "applesauce-core/helpers";
+import { relaySet, type NostrEvent } from "applesauce-core/helpers";
 import { from, merge, of, shareReplay, timer, type Observable } from "rxjs";
 import {
   catchError,
+  connect,
+  distinctUntilChanged,
+  filter,
   map,
+  scan,
   startWith,
   switchMap,
+  take,
   takeUntil,
   timeout,
 } from "rxjs/operators";
 import { DEFAULT_RELAYS, LOOKUP_RELAYS } from "../../../lib/relay.ts";
 import { eventLoader } from "../../../lib/store.ts";
 import {
+  LIST_SETTLE_MS,
   LOADER_TIMEOUT_MS,
   RELAY_REQUEST_TIMEOUT_MS,
 } from "../../../lib/timeouts.ts";
@@ -78,6 +84,30 @@ export function createLoader(user: User): Observable<BlossomServersState> {
   );
 
   return event$.pipe(
+    // Finish shortly after the first list arrives. The outbox stream never
+    // completes on its own.
+    connect((events$) =>
+      events$.pipe(
+        takeUntil(
+          events$.pipe(
+            filter((event) => !!event),
+            take(1),
+            switchMap(() => timer(LIST_SETTLE_MS)),
+          ),
+        ),
+      ),
+    ),
+    // Report "no list" right away: toLoaderState() never finishes a section
+    // whose loader ends without emitting.
+    startWith(null),
+    scan(
+      (newest: NostrEvent | null, event) =>
+        event && (!newest || event.created_at > newest.created_at)
+          ? event
+          : newest,
+      null,
+    ),
+    distinctUntilChanged(),
     map((event) => {
       if (!event) return null;
       const urls = getBlossomServersFromList(event).map((url) =>

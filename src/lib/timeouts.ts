@@ -41,6 +41,9 @@ export const NIP05_TIMEOUT_MS = 6_000;
  */
 export const PROFILE_SETTLE_MS = 1_000;
 
+/** The same for the media server list, before its servers are judged. */
+export const LIST_SETTLE_MS = 1_000;
+
 /**
  * Cap for the relay list checks. They find the lists, then the copies on the
  * account's own relays, then probe every listed relay.
