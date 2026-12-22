@@ -27,6 +27,9 @@ export function profileOutcome(progress: ProfileProgress): SectionOutcome {
   // Removing some fields and keeping others is a decision, not a leftover.
   const fieldsLeft = fields.length > 0 && removedFields.length === 0;
   const addressProblem = addressNeedsAttention(progress);
+  const addressUnchecked =
+    !removed.has("nip05") &&
+    (nip05.status === "unavailable" || nip05.status === "checking");
 
   const summary: string[] = [];
   if (fieldsLeft) summary.push(`${countFields(fields.length)} left`);
@@ -38,8 +41,7 @@ export function profileOutcome(progress: ProfileProgress): SectionOutcome {
   else if (removed.has("nip05"))
     summary.push(queued ? "address removal queued" : "address removed");
   else if (nip05.status === "verified") summary.push("address verified");
-  else if (nip05.status === "unavailable" || nip05.status === "checking")
-    summary.push("address not checked");
+  else if (addressUnchecked) summary.push("address not checked");
   if (fields.length === 0 && summary.length < 2 && removed.size === 0)
     summary.unshift("No non-standard fields");
 
@@ -47,7 +49,7 @@ export function profileOutcome(progress: ProfileProgress): SectionOutcome {
   return {
     status: addressProblem
       ? "warning"
-      : fieldsLeft
+      : fieldsLeft || addressUnchecked
         ? "skipped"
         : removed.size > 0
           ? "fixed"

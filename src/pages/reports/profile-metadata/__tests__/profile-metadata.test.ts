@@ -48,7 +48,7 @@ describe("profileOutcome", () => {
     expect(
       outcome({ status: "unavailable", address, reason: "unreachable" }),
     ).toEqual({
-      status: "clean",
+      status: "skipped",
       summary: "No non-standard fields, address not checked",
     });
   });

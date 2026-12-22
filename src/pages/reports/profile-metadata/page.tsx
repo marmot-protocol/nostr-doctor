@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { setContent } from "applesauce-core/operations";
 import { eventStore } from "../../../lib/store.ts";
 import { factory } from "../../../lib/factory.ts";
+import { shortValue } from "../../../lib/profile-value.ts";
 import type { SectionProps } from "../accordion-types.ts";
 import { AddressCheck } from "./address-check.tsx";
 import { parseProfileContent, type ProfileMetadataState } from "./loader.ts";
@@ -80,10 +81,6 @@ function ProfileFieldRow({
   isNonStandard: boolean;
   willRemove: boolean;
 }) {
-  function truncate(v: unknown, max = 100): string {
-    const str = typeof v === "object" ? JSON.stringify(v) : String(v);
-    return str.length > max ? str.slice(0, max) + "…" : str;
-  }
   return (
     <div
       className={[
@@ -114,7 +111,7 @@ function ProfileFieldRow({
             : "text-base-content/80",
         ].join(" ")}
       >
-        {truncate(value)}
+        {shortValue(value)}
       </span>
       {willRemove && (
         <span className="text-[10px] text-error shrink-0 self-start pt-0.5">
@@ -136,10 +133,6 @@ function FieldSelectRow({
   checked: boolean;
   onChange: (key: string, checked: boolean) => void;
 }) {
-  function truncate(v: unknown, max = 100): string {
-    const str = typeof v === "object" ? JSON.stringify(v) : String(v);
-    return str.length > max ? str.slice(0, max) + "…" : str;
-  }
   return (
     <label className="flex items-start gap-3 rounded-xl border border-error/20 bg-error/5 p-3 cursor-pointer hover:bg-error/10 transition-colors">
       <input
@@ -153,7 +146,7 @@ function FieldSelectRow({
           {fieldKey}
         </span>
         <span className="text-xs text-base-content/50 break-all">
-          {truncate(value)}
+          {shortValue(value)}
         </span>
       </div>
     </label>
@@ -227,8 +220,8 @@ export function ReportContent({
         !currentContent ||
         (keysToRemove.has("nip05") &&
           currentContent.nip05 !== undefined &&
-          JSON.stringify(currentContent.nip05) !==
-            JSON.stringify(state?.content?.nip05))
+          shortValue(currentContent.nip05, Infinity) !==
+            shortValue(state?.content?.nip05, Infinity))
       )
         throw new Error(
           "The profile changed after this check ran. Reload the page and try again.",
@@ -419,6 +412,7 @@ export function ReportContent({
           <button
             className="btn btn-primary btn-sm w-full"
             onClick={onContinue}
+            disabled={publishing}
           >
             Continue
           </button>
@@ -452,6 +446,7 @@ export function ReportContent({
           <button
             className="btn btn-primary btn-sm w-full"
             onClick={onContinue}
+            disabled={publishing}
           >
             Continue
           </button>
@@ -512,6 +507,7 @@ export function ReportContent({
           <button
             className="btn btn-primary btn-sm w-full"
             onClick={handleContinue}
+            disabled={publishing}
           >
             Continue
           </button>

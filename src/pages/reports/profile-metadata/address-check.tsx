@@ -3,6 +3,7 @@ import {
   isNip05Problem,
   type Nip05Result,
 } from "../../../lib/nip05.ts";
+import { shortValue } from "../../../lib/profile-value.ts";
 
 const MAX_SHOWN = 100;
 
@@ -111,10 +112,8 @@ export function AddressCheck({
   const { tone, title, body } = describe(result);
   const shown =
     "address" in result
-      ? formatNip05(result.address)
-      : typeof value === "string"
-        ? value
-        : JSON.stringify(value);
+      ? shortValue(formatNip05(result.address), MAX_SHOWN)
+      : shortValue(value, MAX_SHOWN);
 
   return (
     <div
@@ -124,7 +123,7 @@ export function AddressCheck({
         Nostr address <span className="opacity-70">(NIP-05)</span>
       </p>
       <p className="font-mono text-xs text-base-content/70 break-all">
-        {shown.length > MAX_SHOWN ? `${shown.slice(0, MAX_SHOWN)}…` : shown}
+        {shown}
       </p>
       <p className="text-sm font-medium text-base-content">{title}</p>
       <p className="text-xs text-base-content/70 break-words">{body}</p>
