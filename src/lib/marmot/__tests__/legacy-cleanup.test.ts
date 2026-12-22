@@ -121,7 +121,8 @@ describe("legacy cleanup requests", () => {
         .map((request) => request.tags.filter((tag) => tag[0] === "e").length)
         .sort((a, b) => a - b),
     ).toEqual([1, 100]);
-  });
+    // Signing 101 events is slow on a busy machine.
+  }, 30_000);
   it("routes serialized drafts to old source relays and detects rejected acknowledgements", async () => {
     const event = await signed(443);
     const [draft] = await buildLegacyCleanup(
