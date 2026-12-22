@@ -3,7 +3,7 @@ import type { SectionOutcome } from "../accordion-types.ts";
 
 /** What the section has found and what the user has done about it so far. */
 export type ProfileProgress = {
-  /** Non-standard fields found in the profile. */
+  /** Extra fields found in the profile. */
   fields: readonly string[];
   /** Profile keys removed or queued for removal, `nip05` included. */
   removed: ReadonlySet<string>;
@@ -13,7 +13,7 @@ export type ProfileProgress = {
 };
 
 function countFields(count: number): string {
-  return `${count} non-standard ${count === 1 ? "field" : "fields"}`;
+  return `${count} extra ${count === 1 ? "field" : "fields"}`;
 }
 
 /** True while the address needs attention and has not been removed. */
@@ -35,15 +35,15 @@ export function profileOutcome(progress: ProfileProgress): SectionOutcome {
   if (fieldsLeft) summary.push(`${countFields(fields.length)} left`);
   if (removedFields.length > 0)
     summary.push(
-      `${countFields(removedFields.length)} ${queued ? "queued for removal" : "removed"}`,
+      `${countFields(removedFields.length)} ${queued ? "waiting to be removed" : "removed"}`,
     );
   if (addressProblem) summary.push("address needs attention");
   else if (removed.has("nip05"))
-    summary.push(queued ? "address removal queued" : "address removed");
+    summary.push(queued ? "address waiting to be removed" : "address removed");
   else if (nip05.status === "verified") summary.push("address verified");
   else if (addressUnchecked) summary.push("address not checked");
   if (fields.length === 0 && summary.length < 2 && removed.size === 0)
-    summary.unshift("No non-standard fields");
+    summary.unshift("No extra fields");
 
   const text = summary.join(", ");
   return {

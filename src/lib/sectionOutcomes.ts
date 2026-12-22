@@ -11,8 +11,7 @@ export const sectionOutcomes$ = new BehaviorSubject<
   Record<string, SectionOutcome>
 >({});
 
-export function hasUnresolvedChecks(outcomes: Record<string, SectionOutcome>) {
-  return Object.values(outcomes).some(
-    (outcome) => outcome.status !== "clean" && outcome.status !== "fixed",
-  );
+/** Checks that ended without a clean or repaired result. */
+export function isUnresolved(outcome: SectionOutcome): boolean {
+  return outcome.status !== "clean" && outcome.status !== "fixed";
 }

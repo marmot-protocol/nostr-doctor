@@ -118,7 +118,7 @@ export async function uploadToBlossomServers(
 ): Promise<UploadResult> {
   // Create auth once — valid for all servers
   const auth = await createUploadAuth(signer, blob, {
-    message: "Upload Dr. Nostr referral",
+    message: "Upload Nostr Doctor referral",
   });
 
   let descriptor: BlobDescriptor | null = null;

@@ -1,9 +1,16 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { setContent } from "applesauce-core/operations";
 import { eventStore } from "../../../lib/store.ts";
 import { factory } from "../../../lib/factory.ts";
 import { shortValue } from "../../../lib/profile-value.ts";
-import type { SectionProps } from "../accordion-types.ts";
+import type { SectionOutcome, SectionProps } from "../accordion-types.ts";
+import {
+  DraftNote,
+  ErrorText,
+  Fold,
+  Loading,
+  Status,
+} from "../SectionParts.tsx";
 import { AddressCheck } from "./address-check.tsx";
 import { parseProfileContent, type ProfileMetadataState } from "./loader.ts";
 import {
@@ -11,25 +18,6 @@ import {
   profileOutcome,
   type ProfileProgress,
 } from "./outcome.ts";
-
-// ---------------------------------------------------------------------------
-// Standard fields
-// ---------------------------------------------------------------------------
-
-const STANDARD_FIELDS = new Set([
-  "name",
-  "about",
-  "picture",
-  "display_name",
-  "website",
-  "banner",
-  "bot",
-  "birthday",
-  "nip05",
-  "lud06",
-  "lud16",
-  "languages",
-]);
 
 /** How much of an unreadable profile is shown. */
 const MAX_RAW_SHOWN = 500;
@@ -49,107 +37,23 @@ const FIELD_LABELS: Record<string, string> = {
   languages: "Languages",
 };
 
-// ---------------------------------------------------------------------------
-// Sub-components
-// ---------------------------------------------------------------------------
-
-function ReadOnlyBanner() {
-  return (
-    <div className="bg-info/10 border border-info/30 rounded-xl p-3 text-xs text-info">
-      You're viewing someone else's account. This fix will be queued as a draft.
-      Sign in as this account to publish it.
-    </div>
-  );
-}
-
-function QueuedBanner() {
-  return (
-    <div className="bg-info/10 border border-info/30 rounded-xl p-3 text-xs text-info">
-      Fix queued as a draft. Sign in as this account to publish it.
-    </div>
-  );
-}
-
-function ProfileFieldRow({
-  label,
-  value,
-  isNonStandard,
-  willRemove,
+function ContinueButton({
+  label = "Continue",
+  onClick,
+  disabled,
 }: {
-  label: string;
-  value: unknown;
-  isNonStandard: boolean;
-  willRemove: boolean;
+  label?: "Continue" | "Skip";
+  onClick: () => void;
+  disabled?: boolean;
 }) {
   return (
-    <div
-      className={[
-        "flex gap-3 py-2 border-b border-base-200 last:border-0",
-        willRemove ? "opacity-50" : "",
-      ].join(" ")}
+    <button
+      className={`btn btn-sm w-full ${label === "Skip" ? "btn-ghost" : "btn-primary"}`}
+      onClick={onClick}
+      disabled={disabled}
     >
-      <div className="w-28 shrink-0 pt-0.5">
-        <span
-          className={[
-            "text-xs font-medium",
-            isNonStandard ? "text-error font-mono" : "text-base-content/40",
-          ].join(" ")}
-        >
-          {label}
-        </span>
-        {isNonStandard && (
-          <span className="block text-[10px] text-error/60 mt-0.5">
-            non-standard
-          </span>
-        )}
-      </div>
-      <span
-        className={[
-          "text-sm break-words min-w-0 flex-1",
-          willRemove
-            ? "line-through text-base-content/40"
-            : "text-base-content/80",
-        ].join(" ")}
-      >
-        {shortValue(value)}
-      </span>
-      {willRemove && (
-        <span className="text-[10px] text-error shrink-0 self-start pt-0.5">
-          removed
-        </span>
-      )}
-    </div>
-  );
-}
-
-function FieldSelectRow({
-  fieldKey,
-  value,
-  checked,
-  onChange,
-}: {
-  fieldKey: string;
-  value: unknown;
-  checked: boolean;
-  onChange: (key: string, checked: boolean) => void;
-}) {
-  return (
-    <label className="flex items-start gap-3 rounded-xl border border-error/20 bg-error/5 p-3 cursor-pointer hover:bg-error/10 transition-colors">
-      <input
-        type="checkbox"
-        className="checkbox checkbox-error checkbox-sm mt-0.5 shrink-0"
-        checked={checked}
-        onChange={(e) => onChange(fieldKey, e.target.checked)}
-      />
-      <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-        <span className="font-mono text-sm font-medium text-error">
-          {fieldKey}
-        </span>
-        <span className="text-xs text-base-content/50 break-all">
-          {shortValue(value)}
-        </span>
-      </div>
-    </label>
+      {label}
+    </button>
   );
 }
 
@@ -256,368 +160,189 @@ export function ReportContent({
     });
   }
 
+  function leave(outcome: SectionOutcome) {
+    onDone(outcome);
+    onContinue();
+  }
+
   if (isLoading) {
     return (
       <div className="flex flex-col gap-4 py-2">
-        <div className="flex items-center gap-3">
-          <span className="loading loading-spinner loading-sm text-primary" />
-          <p className="text-sm text-base-content/60">
-            {state?.nip05.status === "checking"
-              ? "Checking Nostr address"
-              : "Loading profile…"}
-          </p>
-        </div>
+        <Loading
+          text={
+            state?.nip05.status === "checking"
+              ? "Checking Nostr address…"
+              : "Loading profile…"
+          }
+        />
         {!isDoneSection && (
-          <button
-            className="btn btn-ghost btn-sm w-full"
-            onClick={() => {
-              onDone({ status: "skipped", summary: "Skipped" });
-              onContinue();
-            }}
-          >
-            Skip
-          </button>
+          <ContinueButton
+            label="Skip"
+            onClick={() => leave({ status: "skipped", summary: "Skipped" })}
+          />
         )}
       </div>
     );
   }
 
-  if (state?.event === null) {
+  if (!state?.event) {
     return (
       <div className="flex flex-col gap-4 py-2">
-        <div className="bg-warning/10 border border-warning/30 rounded-xl p-4 text-sm text-warning">
-          No kind:0 profile event could be found. It may not exist yet, or
-          relays were unreachable.
-        </div>
+        <Status tone="warning" title="No profile found">
+          <p>Relays may not have answered.</p>
+        </Status>
         {!isDoneSection && (
-          <button
-            className="btn btn-primary btn-sm w-full"
-            onClick={() => {
-              onDone({ status: "notfound", summary: "Profile not found" });
-              onContinue();
-            }}
-          >
-            Continue
-          </button>
-        )}
-      </div>
-    );
-  }
-
-  if (!state?.content) {
-    const raw = state?.event?.content ?? "";
-    return (
-      <div className="flex flex-col gap-4 py-2">
-        <div className="bg-warning/10 border border-warning/30 rounded-xl p-4 flex flex-col gap-2">
-          <p className="text-sm font-medium text-base-content">
-            Profile can't be read
-          </p>
-          <p className="text-xs text-base-content/70">
-            {
-              "The latest saved profile is damaged or in the wrong format, so apps can't show the name or picture. Open the profile in a Nostr app, check the details, and save it again to replace it."
+          <ContinueButton
+            onClick={() =>
+              leave({ status: "notfound", summary: "No profile found" })
             }
-          </p>
+          />
+        )}
+      </div>
+    );
+  }
+
+  if (!state.content) {
+    const raw = state.event.content;
+    return (
+      <div className="flex flex-col gap-4 py-2">
+        <Status tone="error" title="Profile can't be read">
+          <p>Open it in a Nostr app and save it again.</p>
           {raw !== "" && (
-            <details className="text-xs text-base-content/60">
-              <summary className="cursor-pointer">What was found</summary>
-              <p className="font-mono break-all whitespace-pre-wrap mt-2">
+            <Fold label="What was found">
+              <p className="font-mono break-all whitespace-pre-wrap">
                 {raw.length > MAX_RAW_SHOWN
                   ? `${raw.slice(0, MAX_RAW_SHOWN)}…`
                   : raw}
               </p>
-            </details>
+            </Fold>
           )}
-        </div>
+        </Status>
         {!isDoneSection && (
-          <button
-            className="btn btn-primary btn-sm w-full"
-            onClick={() => {
-              onDone({
-                status: "error",
-                summary: "Profile unreadable",
-              });
-              onContinue();
-            }}
-          >
-            Continue
-          </button>
+          <ContinueButton
+            onClick={() =>
+              leave({ status: "error", summary: "Profile can't be read" })
+            }
+          />
         )}
       </div>
     );
   }
 
-  const fullContent = state.content;
-  const nonStandardFields = state.nonStandardFields;
-  const fieldsHandled = progress.fields.some((key) => removed.has(key));
-
-  const errorBanner = error && (
-    <div
-      role="alert"
-      className="bg-error/10 border border-error/30 rounded-xl p-3 text-xs text-error"
-    >
-      {error}
-    </div>
+  const { fields } = progress;
+  const removedFields = fields.filter((key) => removed.has(key));
+  const canRemove = fields.length > 0 && removedFields.length === 0;
+  const shown = Object.entries(state.content).filter(
+    ([key, value]) =>
+      value != null &&
+      value !== "" &&
+      !removed.has(key) &&
+      !(canRemove && fields.includes(key)),
   );
-  const addressCheck = (
-    <AddressCheck
-      result={state.nip05}
-      value={fullContent.nip05}
-      removed={removed.has("nip05")}
-      isReadOnly={isReadOnly}
-      publishing={publishing}
-      onRemove={() => handlePublish(new Set(["nip05"]))}
-    />
-  );
-  function handleContinue() {
-    onDone(profileOutcome(progress));
-    onContinue();
-  }
-
-  // Published (signed-in)
-  if (fieldsHandled && !isReadOnly) {
-    return (
-      <div className="flex flex-col gap-4 py-2">
-        <div className="flex items-center gap-2 text-success">
-          <svg
-            className="size-4 shrink-0"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            strokeWidth={2.5}
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              d="M5 13l4 4L19 7"
-            />
-          </svg>
-          <p className="text-sm font-medium">Profile published successfully</p>
-        </div>
-        <div className="rounded-xl border border-base-200 px-4 py-1">
-          {Object.entries(fullContent)
-            .filter(([k]) => !removed.has(k))
-            .map(([key, value]) => (
-              <ProfileFieldRow
-                key={key}
-                label={FIELD_LABELS[key] ?? key}
-                value={value}
-                isNonStandard={!STANDARD_FIELDS.has(key)}
-                willRemove={false}
-              />
-            ))}
-        </div>
-        {addressCheck}
-        {errorBanner}
-        {!isDoneSection && (
-          <button
-            className="btn btn-primary btn-sm w-full"
-            onClick={onContinue}
-            disabled={publishing}
-          >
-            Continue
-          </button>
-        )}
-      </div>
-    );
-  }
-
-  // Read-only queued state
-  if (fieldsHandled) {
-    return (
-      <div className="flex flex-col gap-3 py-2">
-        <QueuedBanner />
-        <p className="text-xs text-base-content/50">
-          The following fields will be removed when the draft is published:
-        </p>
-        <div className="rounded-xl border border-base-200 px-4 py-1">
-          {[...removed].map((key) => (
-            <ProfileFieldRow
-              key={key}
-              label={FIELD_LABELS[key] ?? key}
-              value={fullContent[key]}
-              isNonStandard={!STANDARD_FIELDS.has(key)}
-              willRemove={true}
-            />
-          ))}
-        </div>
-        {addressCheck}
-        {errorBanner}
-        {!isDoneSection && (
-          <button
-            className="btn btn-primary btn-sm w-full"
-            onClick={onContinue}
-            disabled={publishing}
-          >
-            Continue
-          </button>
-        )}
-      </div>
-    );
-  }
-
-  // No non-standard fields
-  if (nonStandardFields.length === 0) {
-    const presentFields = Object.entries(fullContent).filter(
-      ([, v]) => v != null && v !== "",
-    );
-    return (
-      <div className="flex flex-col gap-3 py-2">
-        {addressCheck}
-        {addressNeedsAttention(progress) && isReadOnly && <ReadOnlyBanner />}
-        {errorBanner}
-        <div className="flex items-center gap-2 text-success">
-          <svg
-            className="size-4 shrink-0"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            strokeWidth={2.5}
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              d="M5 13l4 4L19 7"
-            />
-          </svg>
-          <p className="text-sm font-medium">No non-standard fields</p>
-        </div>
-        {presentFields.length > 0 && (
-          <>
-            <p className="text-xs text-base-content/40">
-              Here's what's in your profile event:
-            </p>
-            <div className="rounded-xl border border-base-200 px-4 py-1">
-              {presentFields.map(([key, value]) => (
-                <ProfileFieldRow
-                  key={key}
-                  label={FIELD_LABELS[key] ?? key}
-                  value={value}
-                  isNonStandard={!STANDARD_FIELDS.has(key)}
-                  willRemove={removed.has(key)}
-                />
-              ))}
-            </div>
-          </>
-        )}
-        <p className="text-xs text-base-content/40">
-          Non-standard fields expose client metadata and bloat the event. None
-          found here.
-        </p>
-        {!isDoneSection && (
-          <button
-            className="btn btn-primary btn-sm w-full"
-            onClick={handleContinue}
-            disabled={publishing}
-          >
-            Continue
-          </button>
-        )}
-      </div>
-    );
-  }
-
-  // Report — non-standard fields found
-  const allEntries = Object.entries(fullContent);
-  const hasStandard = allEntries.some(([k]) => STANDARD_FIELDS.has(k));
 
   return (
-    <div className="flex flex-col gap-5 py-2">
-      {addressCheck}
-      <div>
-        <p className="text-xs font-medium text-base-content/50 mb-2">
-          Current profile fields
-        </p>
-        <div className="rounded-xl border border-base-200 px-4 py-1">
-          {allEntries.length === 0 && (
-            <p className="text-xs text-base-content/40 py-2">
-              Profile content is empty.
-            </p>
-          )}
-          {hasStandard &&
-            allEntries
-              .filter(([k]) => STANDARD_FIELDS.has(k))
-              .map(([key, value]) => (
-                <ProfileFieldRow
-                  key={key}
-                  label={FIELD_LABELS[key] ?? key}
-                  value={value}
-                  isNonStandard={false}
-                  willRemove={removed.has(key)}
+    <div className="flex flex-col gap-4 py-2">
+      <AddressCheck
+        result={state.nip05}
+        value={state.content.nip05}
+        removed={removed.has("nip05")}
+        isReadOnly={isReadOnly}
+        publishing={publishing}
+        onRemove={() => handlePublish(new Set(["nip05"]))}
+      />
+
+      {fields.length === 0 ? (
+        <Status tone="success" title="No extra fields" />
+      ) : canRemove ? (
+        <Status
+          tone="warning"
+          title={
+            fields.length === 1
+              ? "1 extra profile field"
+              : `${fields.length} extra profile fields`
+          }
+        >
+          <p>Left by other apps. They can show which ones you use.</p>
+          <div className="flex flex-col gap-1 mt-1">
+            {state.nonStandardFields.map(([key, value]) => (
+              <label
+                key={key}
+                className="flex items-start gap-2.5 py-0.5 min-w-0 cursor-pointer"
+              >
+                <input
+                  type="checkbox"
+                  className="checkbox checkbox-xs shrink-0"
+                  checked={selected.has(key)}
+                  onChange={(e) => handleToggle(key, e.target.checked)}
                 />
-              ))}
-          {nonStandardFields.map(([key, value]: [string, unknown]) => (
-            <ProfileFieldRow
-              key={key}
-              label={key}
-              value={value}
-              isNonStandard={true}
-              willRemove={selected.has(key)}
-            />
-          ))}
-        </div>
-      </div>
+                <span className="font-mono text-base-content break-all">
+                  {key}
+                </span>
+                <span className="break-words min-w-0 flex-1">
+                  {shortValue(value)}
+                </span>
+              </label>
+            ))}
+          </div>
+        </Status>
+      ) : (
+        <Status
+          tone={isReadOnly ? "neutral" : "success"}
+          title={
+            isReadOnly
+              ? "Removal is waiting for you to sign in."
+              : removedFields.length === 1
+                ? "1 extra field removed"
+                : `${removedFields.length} extra fields removed`
+          }
+        >
+          <p className="font-mono break-all">{removedFields.join(", ")}</p>
+        </Status>
+      )}
 
-      <div className="bg-error/5 border border-error/20 rounded-xl p-4 flex flex-col gap-2">
-        <p className="text-sm font-medium text-base-content">
-          {nonStandardFields.length} non-standard{" "}
-          {nonStandardFields.length === 1 ? "field" : "fields"} found
-        </p>
-        <p className="text-xs text-base-content/60">
-          These fields aren't part of the Nostr profile spec. They may have been
-          added by older clients and can expose which apps you use. Select the
-          ones to remove:
-        </p>
-      </div>
+      {shown.length > 0 && (
+        <Fold label="Show profile">
+          <dl className="grid grid-cols-[7rem_1fr] gap-x-3 gap-y-1.5 mt-1">
+            {shown.map(([key, value]) => (
+              <Fragment key={key}>
+                <dt className="text-base-content/60 break-all">
+                  {FIELD_LABELS[key] ?? key}
+                </dt>
+                <dd className="break-words min-w-0">{shortValue(value)}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        </Fold>
+      )}
+
+      {isReadOnly && (canRemove || addressNeedsAttention(progress)) && (
+        <DraftNote />
+      )}
+      {error && <ErrorText>{error}</ErrorText>}
 
       <div className="flex flex-col gap-2">
-        {nonStandardFields.map(([key, value]: [string, unknown]) => (
-          <FieldSelectRow
-            key={key}
-            fieldKey={key}
-            value={value}
-            checked={selected.has(key)}
-            onChange={handleToggle}
-          />
-        ))}
-      </div>
-
-      {isReadOnly && <ReadOnlyBanner />}
-      {errorBanner}
-
-      <div className="flex flex-col gap-2">
-        <div className="flex gap-2">
+        {canRemove && (
           <button
-            className="btn btn-primary flex-1"
+            className="btn btn-primary btn-sm w-full"
             onClick={() => handlePublish(selected)}
             disabled={publishing || selected.size === 0}
           >
             {publishing ? (
               <span className="loading loading-spinner loading-xs" />
-            ) : isReadOnly ? (
-              `Queue removal of ${selected.size} ${selected.size === 1 ? "field" : "fields"}`
+            ) : selected.size === 1 ? (
+              "Remove 1 field"
             ) : (
-              `Remove ${selected.size} selected`
+              `Remove ${selected.size} fields`
             )}
           </button>
-          <button
-            className="btn btn-error"
-            onClick={() =>
-              handlePublish(
-                new Set(nonStandardFields.map(([k]: [string, unknown]) => k)),
-              )
-            }
+        )}
+        {!isDoneSection && (
+          <ContinueButton
+            label={canRemove ? "Skip" : "Continue"}
+            onClick={() => leave(profileOutcome(progress))}
             disabled={publishing}
-          >
-            {isReadOnly ? "Queue all" : "Remove all"}
-          </button>
-        </div>
-        <button
-          className="btn btn-ghost btn-sm w-full"
-          onClick={handleContinue}
-          disabled={publishing}
-        >
-          Skip
-        </button>
+          />
+        )}
       </div>
     </div>
   );

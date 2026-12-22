@@ -355,7 +355,7 @@ the loader pattern and is harder to reason about.
 - `policy.ts` — which relay URLs Marmot clients accept, and one spelling per relay
 - `health.ts` — `checkRelays()`. One failed browser connection never means offline;
   the public monitors must also have gone quiet about that relay
-- `warnings.ts` — the warnings, thresholds and wording Marmot clients use
+- `warnings.ts` — the warnings and thresholds Marmot clients use, in shorter wording
 - `repair.ts` — proposed edits. Kept tags are copied untouched
 - `lists.ts` — finding the newest signed list, and telling "no list" from "no answer"
 

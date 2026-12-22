@@ -5,6 +5,6 @@ import { manager } from "./accounts.ts";
 export const factory = new EventFactory({
   signer: manager.signer,
   client: {
-    name: "Dr. Nostr",
+    name: "Nostr Doctor",
   },
 });

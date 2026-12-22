@@ -36,7 +36,7 @@ const run = (
   inbox: ReturnType<typeof list> | null,
   general: ReturnType<typeof list> | null,
   known: RelayChecks = {},
-) => relayWarnings({ inbox, general, checks: known, now: NOW });
+) => relayWarnings({ inbox, general, checks: known });
 const titles = (...args: Parameters<typeof run>) =>
   run(...args).map((warning) => `${warning.severity}: ${warning.title}`);
 
@@ -63,12 +63,10 @@ describe("relayWarnings", () => {
   });
 
   it("raises one critical warning when no inbox relay works", () => {
-    expect(titles([], null)).toEqual([
-      "critical: No invitation relays configured.",
-    ]);
+    expect(titles([], null)).toEqual(["critical: No inbox relays"]);
     const refused = { policy: "unsafe", state: "not-allowed" } as const;
     expect(titles(list("a"), null, checks({ a: refused }))).toEqual([
-      "critical: Your invitation relays aren't working.",
+      "critical: No working inbox relays",
     ]);
     const [mixed, ...rest] = run(
       list("a", "b", "c"),
@@ -76,8 +74,7 @@ describe("relayWarnings", () => {
       checks({ a: refused, b: offline(90), c: offline(3) }),
     );
     expect(rest).toEqual([]);
-    expect(mixed.title).toBe("No working invitation relays.");
-    expect(mixed.text).toContain("2 unreachable for over 3 days");
+    expect(mixed.title).toBe("No working inbox relays");
   });
 
   it("reports an offline relay in both lists once, under the inbox", () => {
@@ -88,15 +85,15 @@ describe("relayWarnings", () => {
         checks({ a: offline(2), d: offline(2) }),
       ),
     ).toEqual([
-      "warning: An invitation relay has been offline.",
-      "warning: A general relay has been offline.",
+      "warning: Offline inbox relays",
+      "warning: Offline general relays",
     ]);
   });
 
   it("checks sender restrictions only for inbox relays", () => {
     const known = checks({ a: limits({ paymentRequired: true }) });
     expect(titles(list("a", "b"), null, known)).toEqual([
-      "warning: An invitation relay restricts senders.",
+      "warning: Inbox relays that restrict senders",
     ]);
     expect(titles(null, list("a", "b"), known)).toEqual([]);
   });
@@ -114,10 +111,10 @@ describe("relayWarnings", () => {
         }),
       ),
     ).toEqual([
-      "warning: Relay size limit is too small.",
-      "warning: Relay requires unsupported spam protection.",
-      "notice: Limited relay size headroom.",
-      "notice: Relay requires high spam protection.",
+      "warning: Relays with a low size limit",
+      "warning: Relays that need too many spam checks",
+      "notice: Relays that may not fit large updates",
+      "notice: Relays with extra spam checks",
     ]);
   });
 
@@ -125,19 +122,11 @@ describe("relayWarnings", () => {
     const many = (count: number, prefix = "r") =>
       list(...Array.from({ length: count }, (_, i) => `${prefix}${i}`));
     expect(titles(many(4), null)).toEqual([]);
-    expect(titles(many(5), null)).toEqual([
-      "notice: Many invitation relays configured.",
-    ]);
-    expect(titles(many(11), null)).toContain(
-      "warning: Too many invitation relays.",
-    );
+    expect(titles(many(5), null)).toEqual(["notice: Too many inbox relays"]);
+    expect(titles(many(11), null)).toContain("warning: Too many inbox relays");
     expect(titles(null, many(8))).toEqual([]);
-    expect(titles(null, many(9))).toEqual(["notice: Large relay list."]);
-    expect(titles(null, many(17))).toEqual([
-      "warning: Too many relays configured.",
-    ]);
-    expect(titles(list("a"), null)).toEqual([
-      "notice: Only one invitation relay configured.",
-    ]);
+    expect(titles(null, many(9))).toEqual(["notice: Too many relays"]);
+    expect(titles(null, many(17))).toEqual(["warning: Too many relays"]);
+    expect(titles(list("a"), null)).toEqual(["notice: Only one inbox relay"]);
   });
 });

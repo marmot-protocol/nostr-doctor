@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RelayCheck, RelayChecks } from "../../../../lib/relays/health.ts";
 import type { RelayWarning } from "../../../../lib/relays/warnings.ts";
 import { relayListsOutcome } from "../outcome.ts";
-import { changedElsewhere } from "../use-list-edits.ts";
+import { changedElsewhere, stoppedAnswering } from "../use-list-edits.ts";
 
 const publish = vi.hoisted(() => vi.fn());
 vi.mock("../../../../lib/relay.ts", () => ({
@@ -52,6 +52,25 @@ describe("changedElsewhere", () => {
   });
 });
 
+describe("stoppedAnswering", () => {
+  const url = "wss://own.example/";
+
+  it("stops a save when a relay that answered the check goes silent", () => {
+    expect(stoppedAnswering({ unanswered: [] }, { unanswered: [url] })).toBe(
+      true,
+    );
+  });
+
+  it("allows a save when only relays that never answered are silent", () => {
+    expect(stoppedAnswering({ unanswered: [url] }, { unanswered: [url] })).toBe(
+      false,
+    );
+    expect(stoppedAnswering({ unanswered: [url] }, { unanswered: [] })).toBe(
+      false,
+    );
+  });
+});
+
 describe("relayListsOutcome", () => {
   const url = "wss://one.example";
   const healthy = { [url]: { state: "healthy" } as RelayCheck } as RelayChecks;
@@ -88,8 +107,20 @@ describe("relayListsOutcome", () => {
     expect(outcome({ hasInbox: null }).summary).toContain("Couldn't load");
   });
 
+  it("counts a problem with the whole list next to a problem relay", () => {
+    const tooMany = warning("warning", "Too many relays");
+    const offline = { ...warning("warning", "Offline"), relays: [url] };
+    expect(outcome({ warnings: [tooMany] }).summary).toBe("Too many relays");
+    expect(outcome({ warnings: [offline] }).summary).toBe(
+      "1 relay needs attention",
+    );
+    expect(outcome({ warnings: [offline, tooMany] }).summary).toBe(
+      "2 relay problems found",
+    );
+  });
+
   it("puts problems before a saved edit and ignores suggestions", () => {
-    const critical = warning("critical", "Nothing works.");
+    const critical = warning("critical", "Nothing works");
     expect(outcome({ edited: true, warnings: [critical] })).toMatchObject({
       status: "error",
       summary: "Nothing works",
@@ -99,10 +130,10 @@ describe("relayListsOutcome", () => {
     );
   });
 
-  it("says queued, not updated, while signed out", () => {
+  it("says waiting, not updated, while signed out", () => {
     expect(outcome({ edited: true }).summary).toContain("updated");
     expect(outcome({ edited: true, isDraft: true }).summary).toContain(
-      "queued",
+      "waiting",
     );
   });
 });

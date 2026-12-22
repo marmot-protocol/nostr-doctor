@@ -11,7 +11,8 @@ import {
   type ListProposal,
   type ProposalEntry,
 } from "../../../lib/relays/repair.ts";
-import { displayRelay, stateBadge, stateNote } from "./display.ts";
+import { Fold } from "../SectionParts.tsx";
+import { describeRelay, displayRelay } from "./display.ts";
 import { ProposalReview } from "./ProposalReview.tsx";
 
 /** Both roles is the usual case, so only an exception is mentioned. */
@@ -45,9 +46,9 @@ export function RelayListCard({
   event: NostrEvent | null;
   /** undefined for lists whose relays are deliberately not contacted. */
   checks: RelayChecks | undefined;
-  /** Extra line per relay URL. */
+  /** Replaces the usual line for a relay URL. */
   notes?: Record<string, string>;
-  footnote?: string;
+  footnote?: string | false;
   /** Offered as a one-step edit that still goes through review. */
   suggestedRemovals?: ProposalEntry[];
   /** Shown in place of rows when there are none. */
@@ -114,58 +115,62 @@ export function RelayListCard({
   const leavesNothing = proposal.keeping.length + adding.length === 0;
   const hasChanges = removing.length + adding.length > 0;
 
+  const describe = (url: string, list: RelayChecks | undefined) => {
+    const found = list && describeRelay(kind, list[url], now);
+    return notes[url]
+      ? { ...(found ?? { label: "", color: "" }), note: notes[url] }
+      : found;
+  };
+  /** Nothing to act on, so it can be folded away. */
+  const isFine = ({ url }: RelayEntry) => {
+    const found = describe(url, checks);
+    return !found || (found.label === "Working" && !found.note);
+  };
+  const fine = mode === "view" ? entries.filter(isFine) : [];
+  const listed = entries.filter((entry) => !fine.includes(entry));
+
   const row = (
     url: string,
     list: RelayChecks | undefined,
     entry?: RelayEntry,
   ) => {
-    const badge = stateBadge(list?.[url]);
+    const found = describe(url, list);
     const isRemoving = removing.includes(url);
-    const details = [
-      roleNote(entry),
-      list?.[url]?.state === "healthy" || list?.[url]?.state === "not-allowed"
-        ? relayFault(kind, list[url])?.reason
-        : stateNote(list?.[url], now),
-      notes[url],
-    ].filter(Boolean);
+    const details = [found?.note, roleNote(entry)].filter(Boolean).join(" · ");
     return (
-      <li key={url} className="flex items-start gap-2 py-2">
+      <li key={url} className="flex items-center gap-2 py-2">
         <div
           className={`flex-1 min-w-0 flex flex-col gap-0.5 ${isRemoving ? "opacity-50 line-through" : ""}`}
         >
           <span className="font-mono text-xs break-all">
             {displayRelay(url)}
           </span>
-          {details.map((detail) => (
-            <span key={detail} className="text-xs text-base-content/60">
-              {detail}
-            </span>
-          ))}
-        </div>
-        <div className="flex items-center justify-end flex-wrap gap-1 shrink-0 max-w-[50%]">
-          {list && (
-            <span className={`badge badge-sm ${badge.color}`}>
-              {badge.label}
-            </span>
-          )}
-          {mode === "edit" && (
-            <button
-              className="btn btn-ghost btn-xs"
-              aria-label={`${isRemoving ? "Keep" : "Remove"} ${displayRelay(url)}`}
-              onClick={() =>
-                entry
-                  ? setRemoving(
-                      isRemoving
-                        ? removing.filter((other) => other !== url)
-                        : [...removing, url],
-                    )
-                  : setAdding(adding.filter((other) => other !== url))
-              }
-            >
-              {isRemoving ? "Keep" : "Remove"}
-            </button>
+          {details && (
+            <span className="text-xs text-base-content/60">{details}</span>
           )}
         </div>
+        {found?.label && (
+          <span className={`badge badge-sm shrink-0 ${found.color}`}>
+            {found.label}
+          </span>
+        )}
+        {mode === "edit" && (
+          <button
+            className="btn btn-ghost btn-xs shrink-0"
+            aria-label={`${isRemoving ? "Keep" : "Remove"} ${displayRelay(url)}`}
+            onClick={() =>
+              entry
+                ? setRemoving(
+                    isRemoving
+                      ? removing.filter((other) => other !== url)
+                      : [...removing, url],
+                  )
+                : setAdding(adding.filter((other) => other !== url))
+            }
+          >
+            {isRemoving ? "Keep" : "Remove"}
+          </button>
+        )}
       </li>
     );
   };
@@ -205,13 +210,32 @@ export function RelayListCard({
           {entries.length + adding.length === 0 ? (
             <p className="text-sm text-base-content/60">{emptyText}</p>
           ) : (
-            <ul className="flex flex-col divide-y divide-base-200">
-              {entries.map((entry) => row(entry.url, checks, entry))}
-              {adding.map((url) => row(url, checks && (addedChecks ?? {})))}
-            </ul>
+            <>
+              {listed.length + adding.length > 0 && (
+                <ul className="flex flex-col divide-y divide-base-200">
+                  {listed.map((entry) => row(entry.url, checks, entry))}
+                  {adding.map((url) => row(url, checks && (addedChecks ?? {})))}
+                </ul>
+              )}
+              {fine.length > 0 && (
+                <Fold
+                  label={
+                    checks
+                      ? `${fine.length} working`
+                      : `${fine.length} relay${fine.length === 1 ? "" : "s"}`
+                  }
+                >
+                  <ul className="flex flex-col divide-y divide-base-200">
+                    {fine.map((entry) => row(entry.url, undefined, entry))}
+                  </ul>
+                </Fold>
+              )}
+            </>
           )}
           {footnote && (
-            <p className="text-xs text-base-content/60">{footnote}</p>
+            <p className="text-xs text-base-content/60 break-words">
+              {footnote}
+            </p>
           )}
           {mode === "view" && canEdit && suggestedRemovals.length > 0 && (
             <button

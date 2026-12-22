@@ -2,12 +2,10 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { NostrEvent } from "applesauce-core/helpers";
 import { use$ } from "applesauce-react/hooks";
 import { scan } from "rxjs";
-import { draftEvents$ } from "../../../lib/draftEvents.ts";
 import {
   isGenuine,
   mergeResults,
   newestCopies,
-  planUpdates,
   relayOutcome,
   sendUpdates,
   withAccepted,
@@ -18,10 +16,11 @@ import {
   type SendResult,
 } from "../../../lib/relay-copies.ts";
 import { acceptedEvents$ } from "../../../lib/accepted-events.ts";
-import { pool } from "../../../lib/relay.ts";
 import { eventStore } from "../../../lib/store.ts";
 import { publishToRelay } from "../../../observable/loaders/publish-to-relay.ts";
 import type { SectionOutcome, SectionProps } from "../accordion-types.ts";
+import { displayRelay } from "../relay-lists/display.ts";
+import { Fold, Loading, Status } from "../SectionParts.tsx";
 import { followRelays } from "./follow-relays.ts";
 import { METADATA_KINDS, type MetadataBroadcastState } from "./loader.ts";
 import {
@@ -41,44 +40,19 @@ import {
 // Labels
 // ---------------------------------------------------------------------------
 
-const KIND_LABELS = new Map<number, { label: string; description: string }>([
-  [0, { label: "profile", description: "User Metadata (kind:0)" }],
-  [3, { label: "follow list", description: "Follow List (kind:3)" }],
-  [10002, { label: "relay list", description: "Relay List (kind:10002)" }],
-  [
-    10050,
-    { label: "message relays", description: "DM Relay List (kind:10050)" },
-  ],
-  [
-    10063,
-    { label: "media servers", description: "Blossom Server List (kind:10063)" },
-  ],
+const KIND_LABELS = new Map<number, string>([
+  [0, "profile"],
+  [3, "follow list"],
+  [10002, "relay list"],
+  [10050, "message relays"],
+  [10063, "media servers"],
 ]);
 
-/** In the order they are listed, so anything to act on comes first. */
-const COPY_STATES: { state: CopyState; label: string; badge: string }[] = [
-  { state: "older", label: "Older copy", badge: "badge-warning" },
-  {
-    state: "missing",
-    label: "Missing",
-    badge: "badge-warning",
-  },
-  { state: "future", label: "Future date", badge: "badge-warning" },
-  {
-    state: "unchecked",
-    label: "Couldn't check",
-    badge: "badge-ghost",
-  },
-  {
-    state: "checking",
-    label: "Still checking",
-    badge: "badge-ghost",
-  },
-  {
-    state: "current",
-    label: "Up to date",
-    badge: "badge-success",
-  },
+/** The states worth a row of their own. */
+const LISTED_STATES: { state: CopyState; label: string }[] = [
+  { state: "older", label: "Older" },
+  { state: "missing", label: "Missing" },
+  { state: "future", label: "Future date" },
 ];
 
 const RELAY_OUTCOMES: Record<RelayOutcome, { label: string; badge: string }> = {
@@ -94,120 +68,107 @@ const RELAY_OUTCOMES: Record<RelayOutcome, { label: string; badge: string }> = {
 
 function RelayRow({
   relayUrl,
-  copies,
-  newest,
+  states,
   results,
 }: {
   relayUrl: string;
-  copies: RelayCopies;
-  newest: ReadonlyMap<number, NostrEvent>;
+  states: ReadonlyMap<number, CopyState>;
   results: readonly SendResult[] | undefined;
 }) {
-  const relay = useMemo(() => pool.relay(relayUrl), [relayUrl]);
-  const info = use$(relay.information$);
-  const iconUrl = use$(relay.icon$);
-  const name = info?.name ?? relayUrl;
-  const states = relayStates(copies, newest);
   const outcome = results && RELAY_OUTCOMES[relayOutcome(results)];
-
   return (
-    <li className="rounded-xl border border-base-200 p-4 flex flex-col gap-3">
-      <div className="flex items-center gap-3">
-        {iconUrl ? (
-          <img
-            src={iconUrl}
-            alt=""
-            className="size-8 rounded-lg shrink-0 object-cover bg-base-200"
-          />
-        ) : (
-          <div
-            className="size-8 rounded-lg shrink-0 bg-base-200 flex items-center justify-center text-base-content/40 text-xs font-mono"
-            aria-hidden
-          >
-            …
-          </div>
-        )}
-        <div className="flex-1 min-w-0 flex flex-col gap-0.5">
-          <span className="font-medium text-sm text-base-content truncate">
-            {name}
-          </span>
-          <span className="font-mono text-xs text-base-content/50 break-all">
-            {relayUrl}
-          </span>
-        </div>
-        {copies.status === "checking" && (
-          <span className="loading loading-spinner loading-xs text-base-content/30 shrink-0" />
-        )}
-        {outcome && (
-          <span className={`badge badge-sm shrink-0 ${outcome.badge}`}>
-            {outcome.label}
-          </span>
-        )}
+    <li className="flex items-center gap-2 py-2">
+      <div className="flex-1 min-w-0 flex flex-col gap-0.5">
+        <span className="font-mono text-xs break-all">
+          {displayRelay(relayUrl)}
+        </span>
+        {LISTED_STATES.map(({ state, label }) => {
+          const kinds = [...KIND_LABELS]
+            .filter(([kind]) => states.get(kind) === state)
+            .map(([, item]) => item);
+          return (
+            kinds.length > 0 && (
+              <span key={state} className="text-xs text-base-content/60">
+                {label}: {kinds.join(", ")}
+              </span>
+            )
+          );
+        })}
       </div>
-      {copies.status === "failed" && states.size === 0 && (
-        <span className="badge badge-sm badge-ghost">Couldn't check</span>
+      {outcome && (
+        <span className={`badge badge-sm shrink-0 ${outcome.badge}`}>
+          {outcome.label}
+        </span>
       )}
-      {COPY_STATES.map(({ state, label, badge }) => {
-        const kinds = [...KIND_LABELS].filter(
-          ([kind]) => states.get(kind) === state,
-        );
-        if (kinds.length === 0) return null;
-        return (
-          <div key={state} className="flex items-baseline gap-2">
-            <span className={`badge badge-sm shrink-0 ${badge}`}>{label}</span>
-            <span className="text-xs text-base-content/70 min-w-0">
-              {kinds.map(([kind, { label: item, description }], index) => (
-                <span key={kind} title={description}>
-                  {index > 0 && ", "}
-                  {item}
-                </span>
-              ))}
-            </span>
-          </div>
-        );
-      })}
     </li>
   );
 }
 
-function Banner({
-  tone,
-  title,
-  children,
+/** Relays with something to act on, then the rest folded away. */
+function RelayGroups({
+  relays,
+  newest,
+  results,
 }: {
-  tone: "success" | "warning" | "error" | "neutral";
-  title: string;
-  children?: ReactNode;
+  relays: ReadonlyMap<string, RelayCopies>;
+  newest: ReadonlyMap<number, NostrEvent>;
+  results: ReadonlyMap<string, readonly SendResult[]>;
 }) {
-  const classes = {
-    success: "bg-success/10 border-success/30",
-    warning: "bg-warning/10 border-warning/30",
-    error: "bg-error/5 border-error/30",
-    neutral: "bg-base-200/60 border-base-content/10",
-  }[tone];
+  const listed: ReactNode[] = [];
+  const unchecked: string[] = [];
+  const checking: string[] = [];
+  const current: string[] = [];
+  for (const [url, copies] of relays) {
+    const states = relayStates(copies, newest);
+    const found = [...states.values()];
+    if (
+      results.has(url) ||
+      LISTED_STATES.some(({ state }) => found.includes(state))
+    )
+      listed.push(
+        <RelayRow
+          key={url}
+          relayUrl={url}
+          states={states}
+          results={results.get(url)}
+        />,
+      );
+    else if (copies.status === "failed" || found.includes("unchecked"))
+      unchecked.push(url);
+    else if (copies.status === "checking" || found.includes("checking"))
+      checking.push(url);
+    else if (found.length > 0) current.push(url);
+  }
+  const fold = (label: string, urls: string[]) =>
+    urls.length > 0 && (
+      <Fold label={label}>
+        <ul className="flex flex-col gap-1 pt-1">
+          {urls.map((url) => (
+            <li key={url} className="font-mono break-all">
+              {displayRelay(url)}
+            </li>
+          ))}
+        </ul>
+      </Fold>
+    );
   return (
-    <div
-      role="status"
-      className={`rounded-xl border p-4 flex flex-col gap-2 text-xs text-base-content/70 ${classes}`}
-    >
-      <p className="text-sm font-medium text-base-content">{title}</p>
-      {children}
+    <div className="flex flex-col gap-1">
+      {listed.length > 0 && (
+        <ul className="flex flex-col divide-y divide-base-200">{listed}</ul>
+      )}
+      {fold(`${checking.length} still being checked`, checking)}
+      {fold(`${unchecked.length} couldn't be checked`, unchecked)}
+      {fold(`${current.length} up to date`, current)}
     </div>
   );
 }
 
-function VerdictBanner({
-  verdict,
-  children,
-}: {
-  verdict: CopiesVerdict;
-  children: ReactNode;
-}) {
-  const { status, plan, unchecked } = verdict;
+function VerdictStatus({ verdict }: { verdict: CopiesVerdict }) {
+  const { status, plan } = verdict;
   switch (status) {
     case "needs-update":
       return (
-        <Banner
+        <Status
           tone="warning"
           title={
             plan.length === 1
@@ -215,96 +176,42 @@ function VerdictBanner({
               : `${plan.length} relays need an update`
           }
         >
-          <p>
-            {
-              "Some relays have older or missing copies, so apps may show outdated info. We'll send only the latest copies, and only to those relays."
-            }
-          </p>
-          {children}
-        </Banner>
+          <p>Only the newest copies are sent, and only to them.</p>
+        </Status>
       );
     case "future":
       return (
-        <Banner tone="warning" title="Some copies are dated in the future">
-          {children}
-        </Banner>
+        <Status tone="warning" title="Some copies have future dates">
+          <p>Relays may refuse updates until then.</p>
+        </Status>
       );
     case "partial":
-      return (
-        <Banner tone="neutral" title="Checked relays are up to date">
-          <p>{`Every relay that answered has the latest copy. ${unchecked} of the relays couldn't be checked and may just be offline.`}</p>
-          {children}
-        </Banner>
-      );
+      return <Status tone="neutral" title="Checked relays are up to date" />;
     case "current":
-      return (
-        <Banner tone="success" title="Relays are up to date">
-          <p>
-            {
-              "Every relay we checked has the latest copy, so nothing needs an update."
-            }
-          </p>
-          {children}
-        </Banner>
-      );
+      return <Status tone="success" title="Relays are up to date" />;
     case "unreachable":
       return (
-        <Banner tone="warning" title="Could not reach any relays">
-          <p>None of the relays could be checked. Try again later.</p>
-        </Banner>
+        <Status tone="warning" title="Couldn't reach any relays">
+          <p>Try again later.</p>
+        </Status>
       );
     case "none":
       return (
-        <Banner tone="warning" title="Nothing to compare">
-          <p>
-            {
-              "No profile or lists were found on the relays that answered, so there's nothing to send."
-            }
-          </p>
-        </Banner>
+        <Status tone="warning" title="Nothing to compare">
+          <p>No profile or lists found.</p>
+        </Status>
       );
   }
 }
 
-/** What neither a check nor a send could cover. */
-function CoverageNotes({
-  hasFuture,
-  hasOutboxes,
-}: {
-  hasFuture: boolean;
-  hasOutboxes: boolean;
-}) {
-  return (
-    <>
-      {hasFuture && (
-        <p>
-          {
-            "Some copies have a date in the future, so we left them alone and didn't treat them as the newest. Relays may refuse updates until that date passes."
-          }
-        </p>
-      )}
-      {!hasOutboxes && (
-        <p>
-          We could not find this account's own relay list. We checked only the
-          public relays that apps use to look up accounts.
-        </p>
-      )}
-    </>
-  );
-}
-
-function ResultBanner({
+function ResultStatus({
   results,
-  unchecked,
-  hasFuture,
-  hasOutboxes,
+  complete,
 }: {
   results: ReadonlyMap<string, readonly SendResult[]>;
-  unchecked: number;
-  hasFuture: boolean;
-  hasOutboxes: boolean;
+  /** Every relay was checked and nothing was left alone. */
+  complete: boolean;
 }) {
-  const complete = unchecked === 0 && !hasFuture && hasOutboxes;
   const { accepted: ok, partial, total } = countOutcomes(results);
   const answers = [...results.values()].flat().map(({ outcome }) => outcome);
   const title =
@@ -318,27 +225,17 @@ function ResultBanner({
           ? "Relays accepted only some copies"
           : "No relay accepted the update";
   return (
-    <Banner
+    <Status
       tone={ok === total && complete ? "success" : "warning"}
       title={title}
     >
       {answers.includes("refused") && (
-        <p>
-          {
-            "Some relays declined, which is normal since many only accept posts from members or certain types of data. Nothing is wrong with the account."
-          }
-        </p>
+        <p>Some relays only accept certain people or posts. That's normal.</p>
       )}
       {answers.includes("silent") && (
-        <p>
-          Some relays didn't answer in time. You can try again now or later.
-        </p>
+        <p>Some relays didn't answer. You can try again.</p>
       )}
-      {unchecked > 0 && (
-        <p>{`${unchecked} of the relays couldn't be checked and may just be offline.`}</p>
-      )}
-      <CoverageNotes hasFuture={hasFuture} hasOutboxes={hasOutboxes} />
-    </Banner>
+    </Status>
   );
 }
 
@@ -385,7 +282,6 @@ export function ReportContent({
   /** Whether an outcome was reported, other than leaving updates unsent. */
   const settled = useRef(false);
 
-  const drafts = use$(draftEvents$);
   const stored = use$(
     () =>
       eventStore
@@ -441,19 +337,8 @@ export function ReportContent({
     () => withoutRefused(verdict.plan, results),
     [verdict.plan, results],
   );
-  // Relays that need something come first and keep their place after sending.
-  const orderedUrls = useMemo(() => {
-    const needy = new Set(planUpdates(checked, newest).map(({ url }) => url));
-    return [...checked.keys()].sort(
-      (a, b) => Number(needy.has(b)) - Number(needy.has(a)),
-    );
-  }, [checked, newest]);
   // A relay that joined after sending still needs its first send.
   const sent = results.size > 0 && isRetry(pending, results);
-  const changedThisVisit = Object.values(drafts ?? {}).some(
-    (draft) => newest.get(draft.kind)?.id === draft.id,
-  );
-
   function report(outcome: SectionOutcome) {
     settled.current = outcome.status !== "skipped";
     onDone(outcome);
@@ -495,32 +380,16 @@ export function ReportContent({
     onContinue();
   }
 
-  const relayList = (
-    <ul className="flex flex-col gap-3 max-h-96 overflow-y-auto">
-      {orderedUrls.map((url) => (
-        <RelayRow
-          key={url}
-          relayUrl={url}
-          copies={relays.get(url)!}
-          newest={newest}
-          results={results.get(url)}
-        />
-      ))}
-    </ul>
-  );
-
   if (isLoading && !isSending) {
     return (
-      <div className="flex flex-col gap-3 py-2">
-        <div className="flex items-center gap-4">
-          <span className="loading loading-spinner loading-sm text-primary shrink-0" />
-          <p className="text-sm text-base-content/60">
-            {relays.size > 0
-              ? `Comparing copies on ${relays.size} relays`
-              : "Finding your relays"}
-          </p>
-        </div>
-        {relays.size > 0 && relayList}
+      <div className="flex flex-col gap-4 py-2">
+        <Loading
+          text={
+            relays.size > 0
+              ? `Comparing copies on ${relays.size} relays…`
+              : "Finding your relays…"
+          }
+        />
         {!isDoneSection && (
           <button
             className="btn btn-ghost btn-sm w-full"
@@ -551,41 +420,39 @@ export function ReportContent({
           />
         </div>
       ) : sent ? (
-        <ResultBanner
+        <ResultStatus
           results={results}
-          unchecked={verdict.unchecked}
-          hasFuture={verdict.hasFuture}
-          hasOutboxes={hasOutboxes}
+          complete={
+            verdict.unchecked === 0 && !verdict.hasFuture && hasOutboxes
+          }
         />
       ) : (
-        <VerdictBanner verdict={{ ...verdict, plan: pending }}>
-          {changedThisVisit && verdict.status === "needs-update" && (
-            <p>
-              {
-                "Something changed during this visit after the check ran. We're comparing with the newer version, and some relays may already have it."
-              }
-            </p>
-          )}
-          <CoverageNotes
-            hasFuture={verdict.hasFuture}
-            hasOutboxes={hasOutboxes}
-          />
-        </VerdictBanner>
+        <VerdictStatus verdict={{ ...verdict, plan: pending }} />
+      )}
+      {verdict.hasFuture && verdict.status !== "future" && (
+        <p className="text-xs text-base-content/60">
+          Copies with future dates aren't replaced.
+        </p>
+      )}
+      {!sending && !hasOutboxes && (
+        <p className="text-xs text-base-content/60">
+          No list of relays found, so only common ones were checked.
+        </p>
       )}
 
-      {relayList}
+      <RelayGroups relays={relays} newest={newest} results={results} />
 
       <div className="flex flex-col gap-2">
         {pending.length > 0 && !sending && (
           <button
-            className={`btn w-full ${sent ? "btn-outline btn-sm" : "btn-primary"}`}
+            className={`btn btn-sm w-full ${sent ? "btn-outline" : "btn-primary"}`}
             onClick={handleSend}
           >
             {sent
-              ? "Try those relays again"
+              ? "Try again"
               : pending.length === 1
-                ? "Send latest copies to 1 relay"
-                : `Send latest copies to ${pending.length} relays`}
+                ? "Update 1 relay"
+                : `Update ${pending.length} relays`}
           </button>
         )}
         {!isDoneSection && (

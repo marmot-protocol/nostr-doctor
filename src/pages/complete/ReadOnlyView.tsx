@@ -1,98 +1,10 @@
-import { deletedItems } from "../../lib/deletion-relays.ts";
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import type { NostrEvent } from "applesauce-core/helpers";
-import { getEventUID } from "applesauce-core/helpers";
 import { ExtensionMissingError } from "applesauce-signers/signers";
 import { ExtensionAccount } from "applesauce-accounts/accounts";
 import { manager } from "../../lib/accounts.ts";
-import { draftEvents$ } from "../../lib/draftEvents.ts";
-import { CompleteHeader, SuccessBadge } from "./_shared.tsx";
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function kindLabel(kind: number): string {
-  switch (kind) {
-    case 0:
-      return "Profile metadata";
-    case 3:
-      return "Follow list";
-    case 5:
-      return "Event deletion request";
-    case 10002:
-      return "Relay list (NIP-65)";
-    case 10006:
-      return "Blocked relays";
-    case 10007:
-      return "Search relays";
-    case 10012:
-      return "Favorite relays";
-    case 10050:
-      return "DM relays";
-    case 10051:
-      return "Legacy key package relays";
-    default:
-      return `Kind ${kind}`;
-  }
-}
-
-function DraftEventRow({
-  event,
-  onRemove,
-}: {
-  event: NostrEvent;
-  onRemove: () => void;
-}) {
-  const uid = getEventUID(event);
-  const label = kindLabel(event.kind);
-  const deleted = deletedItems(event);
-
-  return (
-    <div className="flex items-start gap-3 py-2.5 border-b border-base-200 last:border-0">
-      <div className="flex-1 min-w-0 flex flex-col gap-0.5">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="badge badge-xs badge-ghost font-mono">
-            kind:{event.kind}
-          </span>
-          <span className="text-sm text-base-content">{label}</span>
-        </div>
-        {deleted.length > 0 && (
-          <p className="text-xs text-base-content/40 font-mono truncate">
-            requests deletion of {deleted[0].slice(0, 12)}…
-            {deleted.length > 1 && ` +${deleted.length - 1} more`}
-          </p>
-        )}
-        {event.kind !== 5 && (
-          <p className="text-xs text-base-content/40 font-mono truncate">
-            {uid.slice(0, 24)}…
-          </p>
-        )}
-      </div>
-      <button
-        className="btn btn-ghost btn-xs text-base-content/40 hover:text-error hover:bg-error/10 shrink-0 mt-0.5"
-        onClick={onRemove}
-        aria-label={`Remove ${label} from queue`}
-        title="Remove from queue"
-      >
-        <svg
-          className="size-3.5"
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-          strokeWidth={2.5}
-        >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            d="M6 18L18 6M6 6l12 12"
-          />
-        </svg>
-      </button>
-    </div>
-  );
-}
+import { ErrorText } from "../reports/SectionParts.tsx";
+import { DraftList, NothingToPublish, type SummaryProps } from "./_shared.tsx";
 
 // ---------------------------------------------------------------------------
 // InlineExtensionSignIn
@@ -120,14 +32,12 @@ function InlineExtensionSignIn({ subjectPubkey }: { subjectPubkey: string }) {
       } else {
         // Pubkey mismatch — don't activate, explain and offer full sign-in
         setError(
-          `This extension is signed in as a different account. Use the full sign-in page to log in as the correct account, or continue without signing in.`,
+          "This extension uses a different account. Try signing in another way.",
         );
       }
     } catch (err) {
       if (err instanceof ExtensionMissingError) {
-        setError(
-          "No Nostr browser extension found. Install Alby or nos2x and try again.",
-        );
+        setError("No Nostr browser extension found.");
       } else {
         setError(
           err instanceof Error ? err.message : "Extension connection failed.",
@@ -141,7 +51,7 @@ function InlineExtensionSignIn({ subjectPubkey }: { subjectPubkey: string }) {
   return (
     <div className="flex flex-col gap-2">
       <button
-        className="btn btn-primary w-full"
+        className="btn btn-primary btn-sm w-full"
         onClick={handleConnect}
         disabled={loading}
       >
@@ -169,9 +79,9 @@ function InlineExtensionSignIn({ subjectPubkey }: { subjectPubkey: string }) {
           </>
         )}
       </button>
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <ErrorText>{error}</ErrorText>}
       <button
-        className="btn btn-ghost btn-sm w-full text-base-content/50"
+        className="btn btn-ghost btn-sm w-full"
         onClick={() =>
           navigate(`/signin?redirect=${encodeURIComponent("/complete")}`)
         }
@@ -188,103 +98,17 @@ function InlineExtensionSignIn({ subjectPubkey }: { subjectPubkey: string }) {
 
 function ReadOnlyView({
   draftEvents,
-  hasUnresolvedChecks,
-  onStartOver,
   subjectPubkey,
-}: {
-  draftEvents: NostrEvent[];
-  hasUnresolvedChecks: boolean;
-  onStartOver: () => void;
-  subjectPubkey: string;
-}) {
-  const hasDrafts = draftEvents.length > 0;
-
-  function handleRemove(event: NostrEvent) {
-    const uid = getEventUID(event);
-    const current = draftEvents$.getValue();
-    const next = { ...current };
-    delete next[uid];
-    draftEvents$.next(next);
-  }
-
-  if (!hasDrafts && !hasUnresolvedChecks) {
-    return (
-      <>
-        <CompleteHeader subtitle="No changes were needed — your profile looks healthy." />
-        <SuccessBadge />
-        <button className="btn btn-outline w-full" onClick={onStartOver}>
-          Start over
-        </button>
-      </>
-    );
-  }
-
-  if (!hasDrafts && hasUnresolvedChecks) {
-    return (
-      <>
-        <CompleteHeader subtitle="Your diagnostic is complete." />
-        <div className="bg-warning/10 border border-warning/30 rounded-xl p-5 flex flex-col gap-2">
-          <p className="text-sm font-medium text-base-content">
-            Some checks remain unresolved
-          </p>
-          <p className="text-sm text-base-content/60">
-            Some checks found issues, were skipped, or could not be fully
-            validated. Go back to review the details.
-          </p>
-          <button
-            className="btn btn-warning btn-sm mt-1 self-start"
-            onClick={() => window.history.back()}
-          >
-            Go back
-          </button>
-        </div>
-        <button className="btn btn-outline w-full" onClick={onStartOver}>
-          Start over
-        </button>
-      </>
-    );
-  }
-
-  const fixes = `${draftEvents.length} ${draftEvents.length === 1 ? "fix" : "fixes"} ready to publish`;
-
+  ...rest
+}: SummaryProps & { subjectPubkey: string }) {
+  if (draftEvents.length === 0) return <NothingToPublish {...rest} />;
   return (
     <>
-      <CompleteHeader
-        subtitle={`Diagnostic complete. ${fixes} — sign in to publish.`}
+      <DraftList
+        events={draftEvents}
+        subtitle="Sign in with this account to publish them."
       />
-
-      <div className="bg-base-200 rounded-xl p-4 flex flex-col gap-3">
-        <div>
-          <p className="text-sm font-medium text-base-content">
-            Review pending fixes
-          </p>
-          <p className="text-xs text-base-content/50 mt-0.5">
-            Sign in with the account you diagnosed to publish these changes
-            directly.
-          </p>
-        </div>
-
-        {/* Draft list */}
-        <div className="bg-base-100 rounded-lg px-3 py-1 flex flex-col">
-          {draftEvents.map((event) => (
-            <DraftEventRow
-              key={getEventUID(event)}
-              event={event}
-              onRemove={() => handleRemove(event)}
-            />
-          ))}
-        </div>
-
-        {/* Inline extension sign-in */}
-        <InlineExtensionSignIn subjectPubkey={subjectPubkey} />
-      </div>
-
-      <button
-        className="btn btn-ghost btn-sm w-full text-base-content/40"
-        onClick={onStartOver}
-      >
-        Start over
-      </button>
+      <InlineExtensionSignIn subjectPubkey={subjectPubkey} />
     </>
   );
 }

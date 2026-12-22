@@ -349,22 +349,19 @@ function ReportAccordionPage() {
 
       <div className="w-full max-w-2xl mx-auto flex flex-col gap-3">
         {/* Page header */}
-        <div className="mb-2 flex flex-col items-center text-center gap-4">
+        <div className="mb-2 flex flex-col items-center text-center gap-3">
           <Link to="/">
             <img
               src={doctorLogo}
               alt="Nostr Doctor logo"
-              className="w-40 h-auto sm:w-44"
+              className="w-20 h-auto"
             />
           </Link>
           <Link to="/" className="hover:opacity-80 transition-opacity">
             <h1 className="text-2xl font-semibold text-base-content">
-              Account Diagnostics
+              Account checkup
             </h1>
           </Link>
-          <p className="text-sm text-base-content/60 max-w-md">
-            Running {REPORT_SECTIONS.length} checks on your Nostr account.
-          </p>
           <BackupDownload pubkey={subject.pubkey} />
         </div>
 
@@ -500,20 +497,12 @@ function ReportAccordionPage() {
 
         {/* Finish button */}
         {allDone && (
-          <div className="mt-4 flex flex-col gap-3">
-            <div className="bg-success/10 border border-success/30 rounded-2xl p-5 text-center">
-              <p className="text-sm font-medium text-base-content">
-                All checks complete
-              </p>
-              <p className="text-xs text-base-content/50 mt-1">
-                Review the results above, then continue to see your summary.
-              </p>
-            </div>
+          <div className="mt-2">
             <button
               className="btn btn-primary w-full"
               onClick={() => navigate("/complete", { replace: true })}
             >
-              View Summary
+              View summary
             </button>
           </div>
         )}

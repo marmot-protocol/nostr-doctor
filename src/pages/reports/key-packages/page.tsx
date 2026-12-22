@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
+  DraftNote,
+  ErrorText,
+  Fold,
+  Loading,
+  Status,
+} from "../SectionParts.tsx";
+import { displayRelay } from "../relay-lists/display.ts";
+import {
   buildKeyPackageDeletion,
   buildSlotDeletion,
 } from "../../../lib/marmot/key-package-deletion.ts";
@@ -15,7 +23,6 @@ import {
   type CurrentKeyPackage,
   type KeyPackageDevice,
 } from "../marmot-diagnostics.ts";
-import { POST_QUANTUM_SUITE } from "../../../lib/marmot/suites.ts";
 import type { SectionProps } from "../accordion-types.ts";
 import type { KeyPackagesState } from "./loader.ts";
 import type {
@@ -66,12 +73,11 @@ function ValidationDetails({
     <>
       <CheckList checks={rest} />
       {passed.length > 0 && (
-        <details>
-          <summary className="cursor-pointer font-medium">
-            {passed.length === 1 ? "1 check" : `${passed.length} checks`} passed
-          </summary>
+        <Fold
+          label={`${passed.length === 1 ? "1 check" : `${passed.length} checks`} passed`}
+        >
           <CheckList checks={passed} />
-        </details>
+        </Fold>
       )}
     </>
   );
@@ -84,8 +90,14 @@ function PackageDetails({ pkg }: { pkg: CurrentKeyPackage }) {
     ["Slot", pkg.publicationSlot],
     ["Event", pkg.id],
     ["Published", formatDate(pkg.createdAt)],
-    ["Found on", pkg.foundOnRelays.join(", ")],
   ];
+  for (const [name, relays] of [
+    ["Found on", pkg.foundOnRelays],
+    ["Missing on", pkg.missingFromRelays],
+    ["Not checked", pkg.uncheckedRelays],
+  ] as const)
+    if (relays.length > 0)
+      facts.push([name, relays.map(displayRelay).join(", ")]);
   if (suite !== undefined) facts.splice(1, 0, ["Ciphersuite", hexId(suite)]);
   return (
     <div className="flex flex-col gap-2 text-xs">
@@ -102,24 +114,15 @@ function PackageDetails({ pkg }: { pkg: CurrentKeyPackage }) {
   );
 }
 
-function TechnicalDetails({
-  packages,
-  open = false,
-}: {
-  packages: CurrentKeyPackage[];
-  open?: boolean;
-}) {
+function Details({ packages }: { packages: CurrentKeyPackage[] }) {
   return (
-    <details className="text-xs" open={open}>
-      <summary className="cursor-pointer text-base-content/60">
-        Technical details
-      </summary>
-      <div className="mt-2 flex flex-col gap-4">
+    <Fold label="Details">
+      <div className="mt-1 flex flex-col gap-4">
         {packages.map((pkg) => (
           <PackageDetails key={pkg.id} pkg={pkg} />
         ))}
       </div>
-    </details>
+    </Fold>
   );
 }
 
@@ -128,178 +131,160 @@ function formatDate(seconds: number): string {
 }
 
 /** The app name is whatever the publisher wrote, so it stays isolated text. */
-function AppName({ packages }: { packages: CurrentKeyPackage[] }) {
+function Published({
+  seconds,
+  packages,
+}: {
+  seconds: number;
+  packages: CurrentKeyPackage[];
+}) {
   const name = packages.find((pkg) => pkg.client)?.client;
-  if (!name) return null;
   return (
-    <p className="text-xs text-base-content/60 break-words">
-      App (self-reported): <bdi>{name}</bdi>
-    </p>
-  );
-}
-
-function RelayNotes({ packages }: { packages: CurrentKeyPackage[] }) {
-  const unchecked = new Set(packages.flatMap((pkg) => pkg.uncheckedRelays));
-  return (
-    <>
-      {packages
-        .filter((pkg) => pkg.missingFromRelays.length > 0)
-        .map((pkg) => (
-          <p key={pkg.id} className="text-xs text-base-content/70 break-words">
-            {pkg.mls?.ciphersuite === POST_QUANTUM_SUITE
-              ? "This device's post-quantum invite package"
-              : "This invite package"}{" "}
-            is not on every relay this account publishes to (not found on{" "}
-            {pkg.missingFromRelays.join(", ")}). People can still find it on the
-            others.
-          </p>
-        ))}
-      {unchecked.size > 0 && (
-        <p className="text-xs text-base-content/70 break-words">
-          We could not check these relays: {[...unchecked].join(", ")}.
-        </p>
+    <span className="text-xs text-base-content/60 break-words min-w-0">
+      {formatDate(seconds)}
+      {name && (
+        <>
+          {" · "}
+          <bdi>{name}</bdi>
+        </>
       )}
-    </>
+    </span>
   );
 }
 
-function RemoveButton({
-  label,
-  queued,
-  disabled,
+/** One device or invite package. */
+function Row({
+  title,
+  badges,
+  seconds,
+  note,
+  packages,
+  queued = false,
+  locked = false,
+  queuedNote,
   onToggle,
 }: {
-  label: string;
-  queued: boolean;
-  disabled: boolean;
-  onToggle: () => void;
+  title?: string;
+  badges: { label: string; style: string }[];
+  seconds: number;
+  note?: string;
+  packages: CurrentKeyPackage[];
+  queued?: boolean;
+  /** Sending, or already sent, so the choice can no longer change. */
+  locked?: boolean;
+  queuedNote?: ReactNode;
+  /** Absent when removal is not offered. */
+  onToggle?: () => void;
 }) {
   return (
-    <button
-      className={`btn btn-xs self-end ${queued ? "btn-warning" : "btn-ghost"}`}
-      aria-pressed={queued}
-      disabled={disabled}
-      onClick={onToggle}
-    >
-      {queued ? "Will request removal (undo)" : label}
-    </button>
+    <li className="flex flex-col gap-1.5 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {title && <h4 className="text-sm font-semibold">{title}</h4>}
+        {badges.map(({ label, style }) => (
+          <span key={label} className={`badge badge-sm ${style}`}>
+            {label}
+          </span>
+        ))}
+        <Published seconds={seconds} packages={packages} />
+        {onToggle && (
+          <button
+            className={`btn btn-xs ml-auto ${queued ? "btn-warning" : "btn-ghost"}`}
+            aria-pressed={queued}
+            aria-label={
+              title &&
+              (queued
+                ? `Cancel request for ${title}`
+                : `Request removal of ${title}`)
+            }
+            disabled={locked}
+            onClick={onToggle}
+          >
+            {queued ? "Cancel request" : "Request removal"}
+          </button>
+        )}
+      </div>
+      {note && <p className="text-xs text-base-content/70">{note}</p>}
+      {queued && queuedNote}
+      <Details packages={packages} />
+    </li>
   );
 }
 
-function Card({ children }: { children: ReactNode }) {
-  return (
-    <div className="rounded-xl border border-base-200 bg-base-100 p-4 flex flex-col gap-2">
-      {children}
-    </div>
-  );
+/** The one thing most worth knowing about a device. */
+function deviceNote(device: KeyPackageDevice): string | undefined {
+  const { packages, fresh, withinInviteLimit, standard } = device;
+  const warns = (id: string) =>
+    packages.some((pkg) =>
+      pkg.mls?.checks.some(
+        (check) => check.id === id && check.status === "warning",
+      ),
+    );
+  if (!fresh) return "Open your chat app on this device to refresh it.";
+  if (!withinInviteLimit)
+    return "Invites reach 20 devices. Remove ones you don't use.";
+  if (!standard)
+    return "Most chats can't add this device. Open its app to refresh.";
+  if (warns("renewal"))
+    return "Expires within a week. Open this device's chat app to renew.";
+  if (warns("group-support"))
+    return "Some groups can't add this device. Update its chat app.";
+  if (packages.some((pkg) => pkg.missingFromRelays.length > 0))
+    return "Missing on some relays, but people can still find it.";
+  if (packages.some((pkg) => pkg.uncheckedRelays.length > 0))
+    return "Some of its relays couldn't be checked.";
 }
 
-function DeviceCard({
+function DeviceRow({
   device,
   number,
   linkedCount,
-  queued,
-  locked,
-  onToggle,
+  ...removal
 }: {
   device: KeyPackageDevice;
   number: number;
   /** Other packages that removing this device also covers. */
   linkedCount: number;
   queued: boolean;
-  /** Sending, or already sent, so the choice can no longer change. */
   locked: boolean;
-  /** Absent when the section is only being reviewed. */
   onToggle?: () => void;
 }) {
   const { packages, fresh, withinInviteLimit, standard, postQuantum } = device;
-  const hasWarnings = packages.some((pkg) =>
-    pkg.mls?.checks.some((check) => check.status === "warning"),
-  );
+  const badges = [
+    !fresh
+      ? { label: "Not refreshed recently", style: "badge-ghost" }
+      : !withinInviteLimit
+        ? { label: "Over 20-device limit", style: "badge-warning" }
+        : !standard
+          ? { label: "Post-quantum chats only", style: "badge-warning" }
+          : { label: "Ready for invites", style: "badge-success" },
+  ];
+  if (postQuantum && standard)
+    badges.push({ label: "Post-quantum ready", style: "badge-info" });
+  if (fresh && packages.some(keyPackageNeedsAttention))
+    badges.push({ label: "Needs a look", style: "badge-warning" });
   return (
-    <Card>
-      <div className="flex flex-wrap items-center gap-2">
-        <h4 className="text-sm font-semibold mr-auto">Device {number}</h4>
-        {!fresh ? (
-          <span className="badge badge-sm badge-ghost">
-            Not refreshed recently
-          </span>
-        ) : withinInviteLimit && !standard ? (
-          <span className="badge badge-sm badge-warning">
-            Post-quantum chats only
-          </span>
-        ) : withinInviteLimit ? (
-          <span className="badge badge-sm badge-success">
-            Ready for invites
-          </span>
-        ) : (
-          <span className="badge badge-sm badge-warning">
-            Over 20-device limit
-          </span>
-        )}
-        {postQuantum && standard && (
-          <span className="badge badge-sm badge-info">Post-quantum ready</span>
-        )}
-        {fresh && packages.some(keyPackageNeedsAttention) && (
-          <span className="badge badge-sm badge-warning">Needs a look</span>
-        )}
-      </div>
-      <p className="text-xs text-base-content/60">
-        Last refreshed {formatDate(device.createdAt)}
-      </p>
-      <AppName packages={packages} />
-      {packages.length > 1 && postQuantum && (
+    <Row
+      title={`Device ${number}`}
+      badges={badges}
+      seconds={device.createdAt}
+      note={deviceNote(device)}
+      packages={packages}
+      queuedNote={
         <p className="text-xs text-base-content/70">
-          This device also has an invite package for post-quantum encrypted
-          chats, and both packages count as one device.
-        </p>
-      )}
-      {!fresh && (
-        <p className="text-xs text-base-content/70">
-          Last refreshed more than 30 days ago, so invites may skip this device.
-          If you still use this device, open White Noise or your Marmot app
-          there to refresh its invite package.
-        </p>
-      )}
-      {fresh && !standard && (
-        <p className="text-xs text-base-content/70">
-          This device has no standard invite package refreshed in the last 30
-          days, so most chats may not be able to add it. Opening White Noise or
-          your Marmot app on this device should refresh its standard package.
-        </p>
-      )}
-      {fresh && !withinInviteLimit && (
-        <p className="text-xs text-base-content/70">
-          An invite adds up to 20 devices per account, so this device may be
-          left out. Remove devices you no longer use.
-        </p>
-      )}
-      <RelayNotes packages={packages} />
-      <TechnicalDetails packages={packages} open={hasWarnings} />
-      {onToggle && (
-        <RemoveButton
-          label="Request device removal"
-          queued={queued}
-          disabled={locked}
-          onToggle={onToggle}
-        />
-      )}
-      {queued && (
-        <p className="text-xs text-base-content/70">
-          New invites should stop reaching this device. If the app is still
-          installed there, it may publish a new invite package when opened.
+          New invites should stop. Opening the app there may re-add it.
           {linkedCount > 0 &&
-            ` This also asks relays to remove ${linkedCount} other invite ${linkedCount === 1 ? "package" : "packages"} linked to this device.`}
+            ` Also asks relays to remove ${linkedCount} linked invite ${linkedCount === 1 ? "package" : "packages"}.`}
         </p>
-      )}
-    </Card>
+      }
+      {...removal}
+    />
   );
 }
 
 function removalSummary(count: number, isDraft: boolean): string {
   const requests =
     count === 1 ? "1 removal request" : `${count} removal requests`;
-  return `${requests} ${isDraft ? "queued" : "sent"}`;
+  return `${requests} ${isDraft ? "waiting to be sent" : "sent"}`;
 }
 
 function describeOther(pkg: CurrentKeyPackage): {
@@ -312,77 +297,36 @@ function describeOther(pkg: CurrentKeyPackage): {
       return {
         label: "Removal requested",
         style: "badge-ghost",
-        note: "This account asked relays to remove this invite package. Some relays still have it, which is normal.",
+        note: "Some relays still have it. That's normal.",
       };
     case "expired":
     case "relay-expired":
       return {
         label: "Expired",
         style: "badge-ghost",
-        note: "This invite package has expired and can no longer be used for invites. If you still use this device, open White Noise or your Marmot app there to refresh it.",
+        note: "Open the chat app on that device to refresh it.",
       };
     case "malformed":
     case "unsupported-mls":
     case "invalid-mls":
-      if (pkg.mls?.status === "valid")
-        return {
-          label: "Cannot be used",
-          style: "badge-error",
-          note: "Marmot chats cannot use this encryption. If the device still matters, update and open the app that published this package.",
-        };
       return {
-        label: "Cannot be used",
+        label: "Can't be used",
         style: "badge-error",
-        note: "Marmot apps cannot use this invite package. Update and open the app that published it, or remove the package if you no longer use that app.",
+        note: "Update the app that made it, or remove it.",
       };
     default:
       return pkg.mls
         ? {
-            label: "Could not verify",
+            label: "Couldn't verify",
             style: "badge-warning",
-            note: "We could not verify this invite package; it may use a newer format than this tool recognizes. This does not mean anything is wrong with it.",
+            note: "It may use a newer format. Nothing is necessarily wrong.",
           }
         : {
             label: "Check not finished",
             style: "badge-warning",
-            note: "The check did not finish in time. Run the report again to try once more.",
+            note: "Run the report again.",
           };
   }
-}
-
-function OtherPackageCard({
-  pkg,
-  queued,
-  locked,
-  onToggle,
-}: {
-  pkg: CurrentKeyPackage;
-  queued: boolean;
-  locked: boolean;
-  onToggle?: () => void;
-}) {
-  const { label, style, note } = describeOther(pkg);
-  return (
-    <Card>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className={`badge badge-sm ${style}`}>{label}</span>
-        <span className="text-xs text-base-content/60">
-          {formatDate(pkg.createdAt)}
-        </span>
-      </div>
-      <p className="text-xs text-base-content/70">{note}</p>
-      <AppName packages={[pkg]} />
-      <TechnicalDetails packages={[pkg]} />
-      {onToggle && pkg.status !== "deletion-requested" && (
-        <RemoveButton
-          label="Request package removal"
-          queued={queued}
-          disabled={locked}
-          onToggle={onToggle}
-        />
-      )}
-    </Card>
-  );
 }
 
 export function ReportContent({
@@ -488,46 +432,36 @@ export function ReportContent({
   }
 
   return (
-    <div className="flex flex-col gap-5 py-2">
-      <p className="text-sm text-base-content/70">
-        Each device publishes its own invite package. Marmot apps like White
-        Noise use these packages to add this account to encrypted chats.
-      </p>
-      {isLoading && (
-        <div className="flex items-center gap-3 py-4">
-          <span className="loading loading-spinner loading-sm text-primary" />
-          <p className="text-sm text-base-content/60">
-            Searching for invite packages…
-          </p>
-        </div>
+    <div className="flex flex-col gap-4 py-2">
+      {isLoading && <Loading text="Looking for your devices…" />}
+      {!isLoading && currentPackages.length === 0 && (
+        <Status
+          tone="warning"
+          title="No devices found. Open White Noise or another Marmot app."
+        />
       )}
-      {!isLoading && incomplete && currentPackages.length > 0 && (
-        <p className="alert alert-warning text-sm">
-          Some relays did not respond. What we found is below, but we may have
-          missed some invite packages.
+      {!isLoading && currentPackages.length > 0 && devices.length === 0 && (
+        <Status tone="warning" title="No devices confirmed ready for invites">
+          <p>Open White Noise or another Marmot app.</p>
+        </Status>
+      )}
+      {!isLoading && incomplete && (
+        <p className="text-xs text-base-content/60">
+          Some relays didn't answer, so devices may be missing.
         </p>
       )}
       {!isLoading && !state?.nip65WriteRelays.length && (
-        <p className="alert alert-warning text-sm">
-          This account does not list the relays it publishes to, so we searched
-          common relays. We may have missed some invite packages.
+        <p className="text-xs text-base-content/60">
+          No list of relays found, so only common ones were searched.
         </p>
       )}
-      {!isLoading && currentPackages.length === 0 && (
-        <p className="rounded-xl bg-base-200/60 p-4 text-sm text-base-content/60">
-          {incomplete
-            ? "No invite packages found, but some relays did not respond. There may still be one we did not see."
-            : "No invite packages found. Open White Noise or your Marmot app to publish one."}
-        </p>
-      )}
-      {devices.length > 0 && (
-        <section className="flex flex-col gap-3">
-          <h3 className="font-semibold">Devices</h3>
+      {!isLoading && devices.length > 0 && (
+        <ul className="flex flex-col divide-y divide-base-200">
           {devices.map((device, index) => {
             const slots = slotsRemovedWith(device.slot, currentPackages);
             const own = device.packages.map((pkg) => pkg.publicationSlot);
             return (
-              <DeviceCard
+              <DeviceRow
                 key={device.slot}
                 device={device}
                 number={index + 1}
@@ -542,59 +476,56 @@ export function ReportContent({
               />
             );
           })}
-        </section>
+        </ul>
       )}
-      {/* Unfinished checks look like problems until the search ends. */}
       {!isLoading && others.length > 0 && (
-        <section className="flex flex-col gap-3">
-          <h3 className="font-semibold">Other invite packages</h3>
-          {others.map((pkg) => (
-            <OtherPackageCard
-              key={pkg.id}
-              pkg={pkg}
-              queued={queuedIds.has(pkg.id)}
-              locked={publishing || sent.has(pkg.id)}
-              onToggle={toggle(setQueuedIds, pkg.id)}
-            />
-          ))}
+        <section>
+          <h3 className="text-sm font-semibold">Other invite packages</h3>
+          <ul className="flex flex-col divide-y divide-base-200">
+            {others.map((pkg) => {
+              const { label, style, note } = describeOther(pkg);
+              return (
+                <Row
+                  key={pkg.id}
+                  badges={[{ label, style }]}
+                  seconds={pkg.createdAt}
+                  note={note}
+                  packages={[pkg]}
+                  queued={queuedIds.has(pkg.id)}
+                  locked={publishing || sent.has(pkg.id)}
+                  onToggle={
+                    pkg.status === "deletion-requested"
+                      ? undefined
+                      : toggle(setQueuedIds, pkg.id)
+                  }
+                />
+              );
+            })}
+          </ul>
         </section>
       )}
       {!isLoading && older.length > 0 && (
-        <details className="text-xs">
-          <summary className="cursor-pointer text-base-content/60">
-            Older replaced invite packages ({older.length})
-          </summary>
-          <div className="mt-3 flex flex-col gap-4">
+        <Fold label={`${older.length} replaced`}>
+          <div className="mt-1 flex flex-col gap-4">
             {older.map((pkg) => (
               <PackageDetails key={pkg.id} pkg={pkg} />
             ))}
           </div>
-        </details>
+        </Fold>
       )}
-      {!isLoading && (
+      {!isLoading && devices.length > 0 && (
         <p className="text-xs text-base-content/60">
-          We only check public information. We cannot confirm that a device
-          still has its private keys or that an invite will arrive.
+          Only public data is checked, so an invite can still fail.
         </p>
       )}
 
+      {account === null && queuedCount > 0 && !isDoneSection && <DraftNote />}
       {failed && (
-        <p className="text-error text-sm">
+        <ErrorText>
           {sent.size > 0
-            ? "Some removal requests were sent, but at least one failed. You can try again, and requests already sent will not be repeated."
-            : "The removal request could not be sent. Try again."}
-        </p>
-      )}
-      {!isDoneSection && !isLoading && queuedCount > 0 && (
-        <button
-          className="btn btn-ghost btn-sm"
-          disabled={publishing}
-          onClick={continueWithoutRest}
-        >
-          {sent.size > 0
-            ? "Continue without sending the rest"
-            : "Continue without removing anything"}
-        </button>
+            ? "Only some requests went through. Try again for the rest."
+            : "The request couldn't be sent. Try again."}
+        </ErrorText>
       )}
       {!isDoneSection && (
         <button
@@ -611,10 +542,19 @@ export function ReportContent({
           {isLoading
             ? "Skip"
             : publishing
-              ? "Sending removal requests…"
+              ? "Sending…"
               : queuedCount
-                ? `Request removal (${queuedCount}) and continue`
+                ? `Request ${queuedCount} ${queuedCount === 1 ? "removal" : "removals"}`
                 : "Continue"}
+        </button>
+      )}
+      {!isDoneSection && !isLoading && queuedCount > 0 && (
+        <button
+          className="btn btn-ghost btn-sm w-full"
+          disabled={publishing}
+          onClick={continueWithoutRest}
+        >
+          {sent.size > 0 ? "Skip the rest" : "Skip"}
         </button>
       )}
     </div>

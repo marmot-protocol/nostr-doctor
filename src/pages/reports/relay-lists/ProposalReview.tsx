@@ -3,6 +3,7 @@ import type {
   ListProposal,
   ProposalEntry,
 } from "../../../lib/relays/repair.ts";
+import { Fold } from "../SectionParts.tsx";
 import { displayRelay } from "./display.ts";
 
 function Entries({
@@ -12,15 +13,15 @@ function Entries({
 }: {
   title: string;
   entries: ProposalEntry[];
-  color?: string;
+  color: string;
 }) {
   if (entries.length === 0) return null;
   return (
     <div className="flex flex-col gap-1">
-      <h5 className={`text-xs font-semibold ${color ?? ""}`}>{title}</h5>
+      <h5 className={`text-xs font-semibold ${color}`}>{title}</h5>
       <ul className="flex flex-col gap-1">
         {entries.map((entry) => (
-          <li key={entry.url} className="flex flex-col text-xs">
+          <li key={entry.url} className="flex flex-wrap gap-x-2 text-xs">
             <span className="font-mono break-all">
               {displayRelay(entry.url)}
             </span>
@@ -88,16 +89,22 @@ export function ProposalReview({
             entries={proposal.adding}
             color="text-success"
           />
-          <Entries
-            title="Keeping"
-            entries={proposal.keeping.map((url) => ({ url, reason: "" }))}
-          />
+          {proposal.keeping.length > 0 && (
+            <Fold label={`Keeping ${proposal.keeping.length}`}>
+              <ul className="flex flex-col gap-1">
+                {proposal.keeping.map((url) => (
+                  <li key={url} className="font-mono break-all">
+                    {displayRelay(url)}
+                  </li>
+                ))}
+              </ul>
+            </Fold>
+          )}
         </div>
       ))}
       {unanswered.length > 0 && (
         <p className="text-xs text-warning break-words">
-          We couldn&apos;t check all your relays, so saving could replace a
-          newer version of this list from another app. No answer from:{" "}
+          This may replace a newer list because these didn&apos;t answer:{" "}
           {unanswered.map(displayRelay).join(", ")}
         </p>
       )}
@@ -119,7 +126,7 @@ export function ProposalReview({
               aria-label="Saving"
             />
           ) : isDraft ? (
-            "Queue changes"
+            "Save for later"
           ) : (
             "Apply changes"
           )}
