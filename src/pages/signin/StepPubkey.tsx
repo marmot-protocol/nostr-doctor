@@ -1,9 +1,9 @@
 import type { NostrEvent } from "applesauce-core/helpers";
 import {
-  decodeProfilePointer,
   getDisplayName,
   getProfileContent,
   getProfilePicture,
+  normalizeToPubkey,
 } from "applesauce-core/helpers";
 import { isNip05, queryProfile } from "nostr-tools/nip05";
 import { npubEncode } from "nostr-tools/nip19";
@@ -184,10 +184,10 @@ function StepPubkey() {
     }
 
     if (isDirectIdentifier(trimmed)) {
-      const pointer = decodeProfilePointer(trimmed);
-      if (pointer) {
-        prefetchForPubkey(pointer.pubkey);
-        setResolvedPubkey(pointer.pubkey);
+      const pubkey = normalizeToPubkey(trimmed);
+      if (pubkey) {
+        prefetchForPubkey(pubkey);
+        setResolvedPubkey(pubkey);
         setMode("idle");
       } else {
         setError("Could not decode that identifier.");
