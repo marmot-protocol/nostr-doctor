@@ -41,7 +41,7 @@ function BackupResult({
             : "Nothing was found for this account, so no file was saved."}
         </p>
         {failedRelays > 0 && failedRelays < totalRelays && (
-          <p>{`${failedRelays} of ${totalRelays} relays didn't answer, so something may be missing or out of date.`}</p>
+          <p>{`${failedRelays} of ${totalRelays} relays couldn't be checked, so something may be missing or out of date.`}</p>
         )}
       </div>
     );
@@ -59,7 +59,7 @@ function BackupResult({
           : `Saved ${events.length} items to ${filename}`}
       </p>
       {failedRelays > 0 && (
-        <p>{`${failedRelays} of ${totalRelays} relays didn't answer, so something may be missing or out of date.`}</p>
+        <p>{`${failedRelays} of ${totalRelays} relays couldn't be checked, so something may be missing or out of date.`}</p>
       )}
       <p>{`Included: ${backupLabels(events.map(({ kind }) => kind))}`}</p>
       {notFound.length > 0 && (

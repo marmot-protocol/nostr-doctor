@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { NostrEvent } from "applesauce-core/helpers";
 import { use$ } from "applesauce-react/hooks";
+import { scan } from "rxjs";
 import { draftEvents$ } from "../../../lib/draftEvents.ts";
 import {
   isGenuine,
@@ -16,6 +17,7 @@ import {
   type RelayOutcome,
   type SendResult,
 } from "../../../lib/relay-copies.ts";
+import { acceptedEvents$ } from "../../../lib/accepted-events.ts";
 import { pool } from "../../../lib/relay.ts";
 import { eventStore } from "../../../lib/store.ts";
 import { publishToRelay } from "../../../observable/loaders/publish-to-relay.ts";
@@ -24,6 +26,7 @@ import { followRelays } from "./follow-relays.ts";
 import { METADATA_KINDS, type MetadataBroadcastState } from "./loader.ts";
 import {
   copiesOutcome,
+  currentResults,
   countOutcomes,
   followUpOutcome,
   isRetry,
@@ -263,11 +266,45 @@ function VerdictBanner({
   }
 }
 
+/** What neither a check nor a send could cover. */
+function CoverageNotes({
+  hasFuture,
+  hasOutboxes,
+}: {
+  hasFuture: boolean;
+  hasOutboxes: boolean;
+}) {
+  return (
+    <>
+      {hasFuture && (
+        <p>
+          {
+            "Some copies have a date in the future, so we left them alone and didn't treat them as the newest. Relays may refuse updates until that date passes."
+          }
+        </p>
+      )}
+      {!hasOutboxes && (
+        <p>
+          We could not find this account's own relay list. We checked only the
+          public relays that apps use to look up accounts.
+        </p>
+      )}
+    </>
+  );
+}
+
 function ResultBanner({
   results,
+  unchecked,
+  hasFuture,
+  hasOutboxes,
 }: {
   results: ReadonlyMap<string, readonly SendResult[]>;
+  unchecked: number;
+  hasFuture: boolean;
+  hasOutboxes: boolean;
 }) {
+  const complete = unchecked === 0 && !hasFuture && hasOutboxes;
   const { accepted: ok, partial, total } = countOutcomes(results);
   const answers = [...results.values()].flat().map(({ outcome }) => outcome);
   const title =
@@ -281,7 +318,10 @@ function ResultBanner({
           ? "Relays accepted only some copies"
           : "No relay accepted the update";
   return (
-    <Banner tone={ok === total ? "success" : "warning"} title={title}>
+    <Banner
+      tone={ok === total && complete ? "success" : "warning"}
+      title={title}
+    >
       {answers.includes("refused") && (
         <p>
           {
@@ -294,6 +334,10 @@ function ResultBanner({
           Some relays didn't answer in time. You can try again now or later.
         </p>
       )}
+      {unchecked > 0 && (
+        <p>{`${unchecked} of the relays couldn't be checked and may just be offline.`}</p>
+      )}
+      <CoverageNotes hasFuture={hasFuture} hasOutboxes={hasOutboxes} />
     </Banner>
   );
 }
@@ -338,39 +382,59 @@ export function ReportContent({
     done: number;
     total: number;
   } | null>(null);
-  /** Whether the last reported outcome said that nothing is left to do. */
+  /** Whether an outcome was reported, other than leaving updates unsent. */
   const settled = useRef(false);
 
   const drafts = use$(draftEvents$);
   const stored = use$(
     () =>
-      eventStore.timeline({
-        kinds: [...METADATA_KINDS],
-        authors: [subject.pubkey],
-      }),
+      eventStore
+        .timeline({ kinds: [...METADATA_KINDS], authors: [subject.pubkey] })
+        .pipe(
+          // A queued draft replaces the signed version in the store, so the
+          // newest signed one is remembered.
+          scan(
+            (seen: ReadonlyMap<number, NostrEvent>, events) =>
+              newestCopies(
+                [],
+                [
+                  ...seen.values(),
+                  ...events.filter((event) =>
+                    isGenuine(event, subject.pubkey, METADATA_KINDS),
+                  ),
+                ],
+              ),
+            new Map(),
+          ),
+        ),
     [subject.pubkey],
   );
 
-  // Answers from relays that have left the list no longer matter.
-  const results = useMemo(
-    () => new Map([...allResults].filter(([url]) => checked.has(url))),
-    [allResults, checked],
-  );
-  const relays = useMemo(
-    () => withAccepted(checked, results),
-    [checked, results],
-  );
   // The store may know a newer version than any relay here, for example one
   // published a moment ago. Drafts are unsigned and are left out.
   const newest = useMemo(
+    () => newestCopies(known.values(), stored?.values()),
+    [known, stored],
+  );
+  // Answers from relays that have left the list no longer matter.
+  const results = useMemo(
+    () => currentResults(allResults, checked, newest),
+    [allResults, checked, newest],
+  );
+  const accepted = use$(acceptedEvents$);
+  const published = useMemo(
     () =>
-      newestCopies(
-        known.values(),
-        (stored ?? []).filter((event) =>
-          isGenuine(event, subject.pubkey, METADATA_KINDS),
-        ),
+      new Map(
+        [...accepted].map(([url, answers]) => [
+          url,
+          answers.filter(({ event }) => event.pubkey === subject.pubkey),
+        ]),
       ),
-    [known, stored, subject.pubkey],
+    [accepted, subject.pubkey],
+  );
+  const relays = useMemo(
+    () => withAccepted(withAccepted(checked, published), allResults),
+    [checked, published, allResults],
   );
   const verdict = useMemo(() => judgeCopies(relays, newest), [relays, newest]);
   const pending = useMemo(
@@ -391,7 +455,7 @@ export function ReportContent({
   );
 
   function report(outcome: SectionOutcome) {
-    settled.current = outcome.status === "clean" || outcome.status === "fixed";
+    settled.current = outcome.status !== "skipped";
     onDone(outcome);
   }
 
@@ -420,7 +484,9 @@ export function ReportContent({
     });
     setSending(null);
     // Reported here as well because the page may be gone by now.
-    report(sendOutcome(next));
+    report(
+      sendOutcome(currentResults(next, checked, newest), verdict, hasOutboxes),
+    );
   }
 
   function handleLeave() {
@@ -485,7 +551,12 @@ export function ReportContent({
           />
         </div>
       ) : sent ? (
-        <ResultBanner results={results} />
+        <ResultBanner
+          results={results}
+          unchecked={verdict.unchecked}
+          hasFuture={verdict.hasFuture}
+          hasOutboxes={hasOutboxes}
+        />
       ) : (
         <VerdictBanner verdict={{ ...verdict, plan: pending }}>
           {changedThisVisit && verdict.status === "needs-update" && (
@@ -495,19 +566,10 @@ export function ReportContent({
               }
             </p>
           )}
-          {verdict.hasFuture && (
-            <p>
-              {
-                "Some copies have a date in the future, so we left them alone and didn't treat them as the newest. Relays may refuse updates until that date passes."
-              }
-            </p>
-          )}
-          {!hasOutboxes && (
-            <p>
-              We could not find this account's own relay list. We checked only
-              the public relays that apps use to look up accounts.
-            </p>
-          )}
+          <CoverageNotes
+            hasFuture={verdict.hasFuture}
+            hasOutboxes={hasOutboxes}
+          />
         </VerdictBanner>
       )}
 

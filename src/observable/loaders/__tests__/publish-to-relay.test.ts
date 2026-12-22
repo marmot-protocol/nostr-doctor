@@ -25,6 +25,8 @@ describe("publishToRelay", () => {
     [{ ok: false, message: "blocked: members only" }, "refused"],
     [{ ok: false }, "refused"],
     [{ ok: false, message: "Timeout" }, "silent"],
+    [{ ok: false, message: "rate-limited: slow down" }, "silent"],
+    [{ ok: false, message: "error: could not save" }, "silent"],
   ])("maps %j to %s", async (response, outcome) => {
     relayWith(() => Promise.resolve(response));
     expect(await publishToRelay("wss://a.example/", event)).toBe(outcome);

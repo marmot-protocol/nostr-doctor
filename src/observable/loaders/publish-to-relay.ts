@@ -22,8 +22,11 @@ export async function publishToRelay(
       timeout: BROADCAST_TIMEOUT_MS,
     });
     if (ok || message?.startsWith("duplicate:")) return "accepted";
-    // applesauce reports a missing reply as a refusal with this message.
-    return message === "Timeout" ? "silent" : "refused";
+    // applesauce reports a missing reply as a refusal with this message. The
+    // two prefixes stand for passing trouble, so trying again can help.
+    return message === "Timeout" || /^(rate-limited|error):/.test(message ?? "")
+      ? "silent"
+      : "refused";
   } catch (error) {
     return error instanceof Error && error.message.startsWith("auth-required:")
       ? "refused"

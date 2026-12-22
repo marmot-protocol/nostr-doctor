@@ -16,7 +16,7 @@ import {
   type RelayCopies,
 } from "./relay-copies.ts";
 
-/** Replaceable kinds in the backup, one event each, with plain labels. */
+/** Replaceable kinds in the backup, with plain labels. */
 export const BACKUP_KINDS: ReadonlyMap<number, string> = new Map([
   [0, "profile"],
   [3, "follow list"],
@@ -39,11 +39,14 @@ export const BACKUP_KINDS: ReadonlyMap<number, string> = new Map([
 ]);
 
 export type Backup = {
-  /** Newest genuine copy of each kind that was found, in kind order. */
+  /**
+   * Newest genuine copy of each kind that was found, in kind order, followed by
+   * a later one if it is dated in the future.
+   */
   events: NostrEvent[];
   /** Kinds no relay returned. They may not exist or may not have loaded. */
   notFound: number[];
-  /** Relays that did not finish answering. */
+  /** Relays that were not asked or did not finish answering. */
   failedRelays: number;
   totalRelays: number;
 };
@@ -52,6 +55,8 @@ export function buildBackup(
   pubkey: string,
   relays: ReadonlyMap<string, RelayCopies>,
   stored: Iterable<NostrEvent> = [],
+  /** Relays the account writes to that were not asked at all. */
+  unasked = 0,
 ): Backup {
   const kinds = [...BACKUP_KINDS.keys()];
   const genuine = [
@@ -68,25 +73,25 @@ export function buildBackup(
     const best = isFutureDated(event) ? future : newest;
     if (isNewer(event, best.get(event.kind))) best.set(event.kind, event);
   }
-  // A copy dated in the future is better than no copy at all.
-  for (const [kind, event] of future)
-    if (!newest.has(kind)) newest.set(kind, event);
 
   return {
     events: kinds.flatMap((kind) => {
-      const event = newest.get(kind);
-      return event ? [signedFields(event)] : [];
+      // Apps may already show a copy dated in the future, so both are kept.
+      const found = [newest.get(kind), future.get(kind)];
+      return found.flatMap((event) => (event ? [signedFields(event)] : []));
     }),
-    notFound: kinds.filter((kind) => !newest.has(kind)),
-    failedRelays: [...relays.values()].filter(
-      ({ status }) => status !== "checked",
-    ).length,
-    totalRelays: relays.size,
+    notFound: kinds.filter((kind) => !newest.has(kind) && !future.has(kind)),
+    failedRelays:
+      unasked +
+      [...relays.values()].filter(({ status }) => status !== "checked").length,
+    totalRelays: relays.size + unasked,
   };
 }
 
 export function backupLabels(kinds: Iterable<number>): string {
-  return [...kinds].map((kind) => BACKUP_KINDS.get(kind) ?? kind).join(", ");
+  return [...new Set(kinds)]
+    .map((kind) => BACKUP_KINDS.get(kind) ?? kind)
+    .join(", ");
 }
 
 export function backupFilename(pubkey: string, date: Date): string {

@@ -45,3 +45,17 @@ it("also asks the relays named in a relay list it finds on the way", async () =>
   });
   expect(new Set(asked).size).toBe(asked.length);
 });
+
+it("counts listed relays it did not get to as failed", async () => {
+  const relays = signed(10002, NOW - 5, {
+    tags: Array.from({ length: 70 }, (_, i) => ["r", `wss://r${i}.test/`]),
+  });
+  vi.spyOn(pool, "relay").mockImplementation(((url: string) => ({
+    req: () => (url === LOOKUP_RELAYS[0] ? of(relays, "EOSE") : of("EOSE")),
+  })) as never);
+  const backup = await firstValueFrom(loadBackup(PUBKEY));
+  expect(backup).toMatchObject({
+    failedRelays: 40,
+    totalRelays: LOOKUP_RELAYS.length + DEFAULT_RELAYS.length + 70,
+  });
+});

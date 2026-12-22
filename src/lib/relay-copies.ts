@@ -119,7 +119,7 @@ export function planUpdates(
 // Sending
 // ---------------------------------------------------------------------------
 
-/** `silent` covers no reply, a lost connection and a timeout. */
+/** `silent` covers no reply, a lost connection, a timeout and passing trouble. */
 export type SendOutcome = "accepted" | "refused" | "silent";
 export type SendResult = { event: NostrEvent; outcome: SendOutcome };
 export type RelayOutcome = "accepted" | "partial" | "refused" | "silent";

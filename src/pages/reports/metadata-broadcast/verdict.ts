@@ -114,6 +114,28 @@ export function copiesOutcome(
   }
 }
 
+/** Answers from relays still on the list about versions that are still newest. */
+export function currentResults(
+  results: ReadonlyMap<string, readonly SendResult[]>,
+  relays: ReadonlyMap<string, RelayCopies>,
+  newest: ReadonlyMap<number, NostrEvent>,
+): Map<string, SendResult[]> {
+  return new Map(
+    [...results]
+      .filter(([url]) => relays.has(url))
+      .map(
+        ([url, answers]) =>
+          [
+            url,
+            answers.filter(
+              ({ event }) => newest.get(event.kind)?.id === event.id,
+            ),
+          ] as const,
+      )
+      .filter(([, answers]) => answers.length > 0),
+  );
+}
+
 /** Relays by how they answered the last events sent to them. */
 export function countOutcomes(
   results: ReadonlyMap<string, readonly SendResult[]>,
@@ -129,13 +151,25 @@ export function countOutcomes(
 /** Only relays that confirmed every event count as updated. */
 export function sendOutcome(
   results: ReadonlyMap<string, readonly SendResult[]>,
+  { unchecked, hasFuture }: Pick<CopiesVerdict, "unchecked" | "hasFuture">,
+  hasOutboxes: boolean,
 ): SectionOutcome {
   const { accepted: ok, partial, total } = countOutcomes(results);
-  if (ok === total)
-    return {
-      status: "fixed",
-      summary: `${total} relay${total === 1 ? "" : "s"} updated`,
-    };
+  if (ok === total) {
+    const updated = `${total} relay${total === 1 ? "" : "s"} updated`;
+    if (unchecked > 0)
+      return {
+        status: "warning",
+        summary: `${updated}, ${unchecked} not checked`,
+      };
+    if (hasFuture)
+      return {
+        status: "warning",
+        summary: `${updated}, some future-dated copies`,
+      };
+    // Without a relay list, the relays that matter most were not checked.
+    return { status: hasOutboxes ? "fixed" : "warning", summary: updated };
+  }
   if (ok + partial > 0)
     return { status: "warning", summary: `${ok} of ${total} relays updated` };
   return { status: "error", summary: "No relays updated" };
@@ -168,7 +202,7 @@ export function followUpOutcome(
   results: ReadonlyMap<string, readonly SendResult[]> | null,
   settled: boolean,
 ): SectionOutcome | null {
-  if (results) return sendOutcome(results);
+  if (results) return sendOutcome(results, verdict, hasOutboxes);
   if (verdict.status === "needs-update")
     return settled
       ? {

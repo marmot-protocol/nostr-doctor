@@ -17,7 +17,7 @@ import { loadRelayCopies } from "./relay-copies.ts";
 
 const KINDS = [...BACKUP_KINDS.keys()];
 
-/** Keeps a very long relay list from opening a connection for every entry. */
+/** Own relays asked per round, so a very long list does not open them all. */
 const MAX_OUTBOXES = 30;
 
 /**
@@ -25,7 +25,8 @@ const MAX_OUTBOXES = 30;
  * account writes to, the lookup relays and what is already loaded.
  *
  * Emits once. Takes at most two relay timeouts: the first round may reveal a
- * newer relay list, and the second asks the relays that only it mentions.
+ * newer relay list, and the second asks the listed relays that are left. Any
+ * beyond that count as failed.
  */
 export function loadBackup(pubkey: string): Observable<Backup> {
   const stored = () => {
@@ -36,7 +37,7 @@ export function loadBackup(pubkey: string): Observable<Backup> {
     const list: NostrEvent | undefined = newestCopies(copies, stored()).get(
       10002,
     );
-    return list ? relaySet(getOutboxes(list)).slice(0, MAX_OUTBOXES) : [];
+    return list ? relaySet(getOutboxes(list)) : [];
   };
   const askRelays = (urls: string[]) =>
     urls.length === 0
@@ -52,19 +53,23 @@ export function loadBackup(pubkey: string): Observable<Backup> {
 
   return defer(() => {
     const asked = new Map<string, RelayCopies>();
-    const first = relaySet(outboxes([]), LOOKUP_RELAYS, DEFAULT_RELAYS);
+    const unasked = () =>
+      outboxes(asked.values()).filter((url) => !asked.has(url));
+    const first = relaySet(
+      outboxes([]).slice(0, MAX_OUTBOXES),
+      LOOKUP_RELAYS,
+      DEFAULT_RELAYS,
+    );
     return concat(
       askRelays(first),
-      defer(() =>
-        askRelays(outboxes(asked.values()).filter((url) => !asked.has(url))),
-      ),
+      defer(() => askRelays(unasked().slice(0, MAX_OUTBOXES))),
     ).pipe(
       scan((all, round) => {
         for (const [url, copies] of round) all.set(url, copies);
         return all;
       }, asked),
       last(),
-      map((relays) => buildBackup(pubkey, relays, stored())),
+      map((relays) => buildBackup(pubkey, relays, stored(), unasked().length)),
     );
   });
 }

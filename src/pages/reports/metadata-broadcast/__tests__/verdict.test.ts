@@ -10,6 +10,7 @@ import {
 } from "../../../../lib/relay-copies.ts";
 import {
   copiesOutcome,
+  currentResults,
   followUpOutcome,
   isRetry,
   judgeCopies,
@@ -100,15 +101,42 @@ describe("judgeCopies", () => {
 });
 
 describe("sendOutcome", () => {
-  const send = (...relays: SendOutcome[][]) =>
-    sendOutcome(
-      new Map(
-        relays.map((outcomes, i) => [
-          `wss://${i}.example/`,
-          outcomes.map((outcome) => ({ event: newest, outcome })),
-        ]),
-      ),
+  const answers = (...relays: SendOutcome[][]) =>
+    new Map(
+      relays.map((outcomes, i) => [
+        `wss://${i}.example/`,
+        outcomes.map((outcome) => ({ event: newest, outcome })),
+      ]),
     );
+  const covered = { unchecked: 0, hasFuture: false };
+  const send = (...relays: SendOutcome[][]) =>
+    sendOutcome(answers(...relays), covered, true);
+
+  it("stays a warning while something could not be checked", () => {
+    const sent = answers(["accepted"]);
+    expect(sendOutcome(sent, { ...covered, unchecked: 2 }, true)).toEqual({
+      status: "warning",
+      summary: "1 relay updated, 2 not checked",
+    });
+    expect(
+      sendOutcome(sent, { ...covered, hasFuture: true }, true).status,
+    ).toBe("warning");
+    expect(sendOutcome(sent, covered, false).status).toBe("warning");
+  });
+
+  it("ignores answers about replaced versions and relays off the list", () => {
+    const relays = new Map([["wss://a.example/", relay([newest])]]);
+    const about = (event: NostrEvent) => [
+      { event, outcome: "accepted" as const },
+    ];
+    const results = new Map([
+      ["wss://a.example/", [...about(older), ...about(newest)]],
+      ["wss://gone.example/", about(newest)],
+    ]);
+    expect(currentResults(results, relays, new Map([[0, newest]]))).toEqual(
+      new Map([["wss://a.example/", about(newest)]]),
+    );
+  });
 
   it("is fixed only when every relay accepted everything", () => {
     expect(send(["accepted"], ["accepted", "accepted"])).toEqual({

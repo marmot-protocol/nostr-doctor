@@ -226,6 +226,7 @@ export function ReportContent({
       if (
         !currentContent ||
         (keysToRemove.has("nip05") &&
+          currentContent.nip05 !== undefined &&
           JSON.stringify(currentContent.nip05) !==
             JSON.stringify(state?.content?.nip05))
       )

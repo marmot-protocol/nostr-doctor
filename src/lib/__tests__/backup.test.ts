@@ -1,6 +1,11 @@
 import type { NostrEvent } from "applesauce-core/helpers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BACKUP_KINDS, backupFilename, buildBackup } from "../backup.ts";
+import {
+  BACKUP_KINDS,
+  backupFilename,
+  backupLabels,
+  buildBackup,
+} from "../backup.ts";
 import { addCopy, NO_COPIES, type RelayCopies } from "../relay-copies.ts";
 import { NOW, OTHER_SECRET, PUBKEY, signed } from "./signed-events.ts";
 
@@ -59,13 +64,14 @@ describe("buildBackup", () => {
     expect(backup.events).toEqual([]);
   });
 
-  it("uses a copy dated in the future only when there is no other", () => {
+  it("keeps a copy dated in the future beside the newest present one", () => {
     const future = signed(0, NOW + 99_999);
     const present = signed(0, NOW - 9);
     expect(buildBackup(PUBKEY, new Map(), [future]).events).toEqual([future]);
-    expect(buildBackup(PUBKEY, new Map(), [future, present]).events).toEqual([
-      present,
-    ]);
+    const both = buildBackup(PUBKEY, new Map(), [future, present]);
+    expect(both.events).toEqual([present, future]);
+    expect(both.notFound).not.toContain(0);
+    expect(backupLabels([0, 0, 3])).toBe("profile, follow list");
   });
 });
 
