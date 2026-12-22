@@ -94,12 +94,10 @@ export function createLoader(user: User): Observable<BlossomServersState> {
             checkServer(url).pipe(startWith(null as BlossomServerStatus)),
           ),
         }),
-        map(
-          ({ serverUrls: urls, statusByUrl }): BlossomServersState => ({
-            serverUrls: urls,
-            statusByUrl: Object.fromEntries(statusByUrl.entries()),
-          }),
-        ),
+        map(({ serverUrls: urls, statusByUrl }): BlossomServersState => ({
+          serverUrls: urls,
+          statusByUrl: Object.fromEntries(statusByUrl.entries()),
+        })),
       );
     }),
     catchError(() => of(EMPTY_STATE)),

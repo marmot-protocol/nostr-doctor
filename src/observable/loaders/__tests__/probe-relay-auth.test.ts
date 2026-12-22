@@ -1,32 +1,63 @@
-import { describe, expect, it } from "vitest";
-import { firstValueFrom } from "rxjs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { firstValueFrom, NEVER, of, throwError, type Observable } from "rxjs";
+import { ReqCloseError } from "applesauce-relay";
+import { pool } from "../../../lib/relay.ts";
 import { probeRelayAuth } from "../probe-relay-auth.ts";
 
-// Any valid 32-byte hex pubkey works for the auth probe.
-const TEST_PUBKEY = "f".repeat(64);
+const PUBKEY = "f".repeat(64);
+const URL = "wss://relay.example";
 
-describe("probeRelayAuth (live relays)", () => {
-  it("reports nip17.com as protected for gift-wrap reads", async () => {
-    const result = await firstValueFrom(
-      probeRelayAuth("wss://nip17.com", TEST_PUBKEY),
+function answerWith(response: Observable<unknown>) {
+  const req = vi.fn((filters: unknown) => {
+    void filters;
+    return response;
+  });
+  vi.spyOn(pool, "relay").mockReturnValue({ req } as never);
+  return req;
+}
+
+const probe = () => firstValueFrom(probeRelayAuth(URL, PUBKEY));
+
+describe("probeRelayAuth", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it("asks only for the subject's own gift wraps", async () => {
+    const req = answerWith(of("EOSE"));
+    await probe();
+    expect(req).toHaveBeenCalledWith({
+      kinds: [1059],
+      "#p": [PUBKEY],
+      limit: 1,
+    });
+  });
+
+  it("reports a relay that demands authentication as protected", async () => {
+    answerWith(
+      throwError(() => new ReqCloseError("auth-required: sign in first")),
     );
+    expect(await probe()).toBe("protected");
+  });
 
-    expect(result).toBe("protected");
-  }, 20_000);
+  it("reports a relay that answers without authentication as unprotected", async () => {
+    answerWith(of("EOSE"));
+    expect(await probe()).toBe("unprotected");
+  });
 
-  it("reports nostr.land as protected for gift-wrap reads", async () => {
-    const result = await firstValueFrom(
-      probeRelayAuth("wss://nostr.land", TEST_PUBKEY),
-    );
+  it("does not guess when the relay closes for another reason or fails", async () => {
+    answerWith(throwError(() => new ReqCloseError("restricted: members only")));
+    expect(await probe()).toBe("unknown");
+    answerWith(throwError(() => new Error("connection refused")));
+    expect(await probe()).toBe("unknown");
+  });
 
-    expect(result).toBe("protected");
-  }, 20_000);
-
-  it("reports relay.damus.io as unprotected for gift-wrap reads", async () => {
-    const result = await firstValueFrom(
-      probeRelayAuth("wss://relay.damus.io", TEST_PUBKEY),
-    );
-
-    expect(result).toBe("unprotected");
-  }, 20_000);
+  it("does not guess when the relay never answers", async () => {
+    vi.useFakeTimers();
+    answerWith(NEVER);
+    const result = probe();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await result).toBe("unknown");
+  });
 });

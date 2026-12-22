@@ -39,11 +39,7 @@ export type RelayDiagnostic = {
   verdict: RelayVerdict;
   giftWrapCount: number;
   giftWrapRetrieval:
-    | "observed"
-    | "empty"
-    | "error"
-    | "unknown"
-    | "auth-required";
+    "observed" | "empty" | "error" | "unknown" | "auth-required";
   invalidEvents: number;
 };
 export const UNKNOWN_DIAGNOSTIC: RelayDiagnostic = {
@@ -72,13 +68,12 @@ function inspectWriteRelay(url: string) {
   return combineLatest({
     verdict: monitorVerdict(url),
     deleteSupport: defer(() => pool.relay(url).supported$).pipe(
-      map(
-        (nips): DeleteSupport =>
-          !Array.isArray(nips)
-            ? "unknown"
-            : nips.includes(9)
-              ? "advertised"
-              : "not-advertised",
+      map((nips): DeleteSupport =>
+        !Array.isArray(nips)
+          ? "unknown"
+          : nips.includes(9)
+            ? "advertised"
+            : "not-advertised",
       ),
       catchError(() => of("unknown" as DeleteSupport)),
       startWith("unknown" as DeleteSupport),
@@ -102,22 +97,20 @@ function inspectInboxRelay(url: string, pubkey: string) {
       }),
     ),
   }).pipe(
-    map(
-      ({ verdict, giftWraps }): RelayDiagnostic => ({
-        verdict,
-        giftWrapCount: giftWraps.events.length,
-        invalidEvents: giftWraps.invalidEvents ?? 0,
-        giftWrapRetrieval: giftWraps.authRequired
-          ? "auth-required"
-          : giftWraps.error
-            ? "error"
-            : giftWraps.events.length > 0
-              ? "observed"
-              : giftWraps.complete && !giftWraps.invalidEvents
-                ? "empty"
-                : "unknown",
-      }),
-    ),
+    map(({ verdict, giftWraps }): RelayDiagnostic => ({
+      verdict,
+      giftWrapCount: giftWraps.events.length,
+      invalidEvents: giftWraps.invalidEvents ?? 0,
+      giftWrapRetrieval: giftWraps.authRequired
+        ? "auth-required"
+        : giftWraps.error
+          ? "error"
+          : giftWraps.events.length > 0
+            ? "observed"
+            : giftWraps.complete && !giftWraps.invalidEvents
+              ? "empty"
+              : "unknown",
+    })),
   );
 }
 
@@ -149,21 +142,19 @@ export function createLoader(user: User) {
     writes: writeChecks$,
     inboxes: inboxChecks$,
   }).pipe(
-    map(
-      ({ nip65, inbox, writes, inboxes }): KeyPackageRelayListState => ({
-        nip65WriteRelays: relaySet(nip65.urls),
-        invalidWriteUrls: nip65.invalidUrls,
-        invalidInboxUrls: inbox.invalidUrls,
-        discoveryComplete: nip65.complete && inbox.complete,
-        writeRelays: Object.fromEntries(writes),
-        currentInboxRelayUrls: inbox.event
-          ? relaySet(inbox.urls)
-          : inbox.complete
-            ? null
-            : undefined,
-        currentRelays: Object.fromEntries(inboxes),
-      }),
-    ),
+    map(({ nip65, inbox, writes, inboxes }): KeyPackageRelayListState => ({
+      nip65WriteRelays: relaySet(nip65.urls),
+      invalidWriteUrls: nip65.invalidUrls,
+      invalidInboxUrls: inbox.invalidUrls,
+      discoveryComplete: nip65.complete && inbox.complete,
+      writeRelays: Object.fromEntries(writes),
+      currentInboxRelayUrls: inbox.event
+        ? relaySet(inbox.urls)
+        : inbox.complete
+          ? null
+          : undefined,
+      currentRelays: Object.fromEntries(inboxes),
+    })),
     takeUntil(timer(LOADER_TIMEOUT_MS)),
     shareReplay(1),
   );

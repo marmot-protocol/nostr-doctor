@@ -103,7 +103,8 @@ export function createLoader(user: User): Observable<MetadataBroadcastState> {
         }),
         map(({ allRelays: relays, kindMapsByIndex }) => ({
           allRelays: relays,
-          relayKindMap: new Map( // reshape indexed results to a url-keyed map
+          relayKindMap: new Map(
+            // reshape indexed results to a url-keyed map
             relays.map((url, index) => [
               url,
               kindMapsByIndex[index] ?? new Map(),

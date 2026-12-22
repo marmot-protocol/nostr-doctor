@@ -9,12 +9,7 @@ import type { Observable } from "rxjs";
 import type { LoaderState } from "./loader-types.ts";
 
 export type SectionStatus =
-  | "clean"
-  | "fixed"
-  | "skipped"
-  | "notfound"
-  | "warning"
-  | "error";
+  "clean" | "fixed" | "skipped" | "notfound" | "warning" | "error";
 
 export type SectionOutcome = {
   status: SectionStatus;

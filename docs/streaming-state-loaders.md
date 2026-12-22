@@ -676,7 +676,7 @@ would add indirection without reuse benefit.
 
 ---
 
-## Appendix: dr-nostr specifics
+## Appendix: nostr-doctor specifics
 
 ### `createLoader(user: User)` — the loader contract
 
