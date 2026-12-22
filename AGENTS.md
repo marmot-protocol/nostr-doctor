@@ -64,7 +64,7 @@ src/
 │   ├── accounts.ts       # AccountManager (session-only, no localStorage)
 │   ├── factory.ts        # EventFactory wired to manager.signer (ProxySigner)
 │   ├── relay.ts          # RelayPool + DEFAULT_RELAYS + LOOKUP_RELAYS
-│   ├── relay-monitors.ts # monitors$ observable + APPROVED_MONITOR_PUBKEYS
+│   ├── relays/           # Relay list rules: URL policy, health, warnings, repairs
 │   ├── store.ts          # EventStore + eventLoader
 │   └── timeouts.ts       # Shared timeout constants for all report pages
 └── pages/
@@ -143,10 +143,10 @@ Prettier is configured (`.prettierrc`): `tabWidth: 2`, `useTabs: false`. Run `pn
 | React components      | PascalCase               | `RelayRow`, `VerdictBadge`         |
 | Hooks                 | camelCase + `use` prefix | `useRelayVerdict`, `useApp`        |
 | Functions / variables | camelCase                | `handleRemove`, `relayList`        |
-| Constants             | UPPER_SNAKE or camelCase | `DEFAULT_RELAYS`, `monitors$`      |
-| RxJS subjects/obs.    | camelCase + `$` suffix   | `subjectPubkey$`, `monitors$`      |
+| Constants             | UPPER_SNAKE or camelCase | `DEFAULT_RELAYS`, `eventStore`     |
+| RxJS subjects/obs.    | camelCase + `$` suffix   | `subjectPubkey$`, `draftEvents$`   |
 | Files (components)    | PascalCase               | `SignInLayout.tsx`, `CompleteView` |
-| Files (hooks/utils)   | camelCase or kebab-case  | `relay-monitors.ts`, `accounts.ts` |
+| Files (hooks/utils)   | camelCase or kebab-case  | `relay-lists`, `accounts.ts`       |
 
 ### React components
 
@@ -215,7 +215,7 @@ import { use$ } from "applesauce-react/hooks";
 - `pool` (`lib/relay.ts`) — all relay connections
 - `manager` (`lib/accounts.ts`) — session-only account management; no `localStorage`
 - `factory` (`lib/factory.ts`) — event creation and signing via `manager.signer` (ProxySigner)
-- `monitors$` (`lib/relay-monitors.ts`) — RxJS observable of live NIP-66 relay monitors
+- `checkRelays()` (`lib/relays/health.ts`) — relay health from a browser connection plus NIP-66 monitor reports
 - `lib/timeouts.ts` — **canonical source for all timeout and auto-advance durations**; import from here instead of declaring local constants in report pages
 - Relay/network errors from `applesauce-relay` are RxJS Observable errors — handle with `catchError`
 - Subscribe to observables in components via `use$` from `applesauce-react/hooks`
@@ -328,39 +328,39 @@ function MyReport() {
 **Rule: if data determines a report verdict, it belongs in the loader.**
 The page only owns user interaction state.
 
-| Concern                                                | Loader | Page |
-| ------------------------------------------------------ | ------ | ---- |
-| Fetching events from store or relays                   | ✓      |      |
-| Relay list resolution                                  | ✓      |      |
-| Per-relay presence checks (metadata-broadcast)         | ✓      |      |
-| Per-relay NIP-11 / supported NIPs (search-relay-nip50) | ✓      |      |
-| Per-relay auth probing (dm-relay-auth)                 | ✓      |      |
-| Per-relay online/offline verdict (dead-relays)         | ✓      |      |
-| Checkbox / selection UI state                          |        | ✓    |
-| Publish actions                                        |        | ✓    |
-| Navigation (next / skip)                               |        | ✓    |
-| Auto-advance timers                                    |        | ✓    |
-| `takeUntil(timer(N))` deadline                         |        | ✓    |
-| `toLoaderState()` wrapping                             |        | ✓    |
+| Concern                                           | Loader | Page |
+| ------------------------------------------------- | ------ | ---- |
+| Fetching events from store or relays              | ✓      |      |
+| Relay list resolution                             | ✓      |      |
+| Per-relay presence checks (metadata-broadcast)    | ✓      |      |
+| Per-relay limits, NIP-11 (relay-lists)            | ✓      |      |
+| Per-relay search support (other-relay-lists)      | ✓      |      |
+| Per-relay auth probing (relay-lists)              | ✓      |      |
+| Per-relay health (relay-lists, other-relay-lists) | ✓      |      |
+| Checkbox / selection UI state                     |        | ✓    |
+| Publish actions                                   |        | ✓    |
+| Navigation (next / skip)                          |        | ✓    |
+| Auto-advance timers                               |        | ✓    |
+| `takeUntil(timer(N))` deadline                    |        | ✓    |
+| `toLoaderState()` wrapping                        |        | ✓    |
 
 **Why verdict data belongs in the loader:** `relay.supported$`, `probeRelayAuth()`,
-and `relayVerdict()` are all completable observables (complete after a fetch or
+and `checkRelays()` are all completable observables (complete after a fetch or
 timeout). They compose cleanly into the loader's `combineLatest` fan-out. Keeping
 them in the page creates React hook-based async state management that duplicates
 the loader pattern and is harder to reason about.
 
-**`combineLatestByKey`** (`src/observable/combineLatestByKey.ts`) — used inside
-`relayVerdict()` to fan out per-relay checks to each monitor without re-creating
-subscriptions when `monitors$` re-emits the same set of monitors.
+**`src/lib/relays/`** — everything about relay lists:
 
-**Shared helpers** in `src/observable/relay-loaders.ts`:
+- `policy.ts` — which relay URLs Marmot clients accept, and one spelling per relay
+- `health.ts` — `checkRelays()`. One failed browser connection never means offline;
+  the public monitors must also have gone quiet about that relay
+- `warnings.ts` — the warnings, thresholds and wording Marmot clients use
+- `repair.ts` — proposed edits. Kept tags are copied untouched
+- `lists.ts` — finding the newest signed list, and telling "no list" from "no answer"
 
-- `fetchRelayListUrls(kind, pubkey, hints?)` — fetch relay list event URLs
-- `relayNip11Streaming(url)` — per-relay NIP-11 with `startWith(null)` for `combineLatest`
-- `probeRelayAuth(url, pubkey)` — completable NIP-42 auth probe
-
-**`relayVerdict(url)`** in `src/lib/relay-monitors.ts` — computes online/offline
-verdict using `monitors$` + `combineLatestByKey`.
+Relay list edits go through `useListEdits`, which looks for a newer list before it
+replaces one.
 
 ---
 

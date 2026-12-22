@@ -67,5 +67,7 @@ export type ReportSectionDefinition<TState = any> = {
   label: string;
   description: string;
   createLoader: (user: User) => Observable<TState>;
+  /** Cuts the loader off; defaults to EVENT_LOAD_TIMEOUT_MS. */
+  timeoutMs?: number;
   Component: ComponentType<SectionProps<TState>>;
 };

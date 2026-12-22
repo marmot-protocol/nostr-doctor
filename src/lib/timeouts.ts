@@ -27,11 +27,10 @@ export const OUTBOX_LOAD_TIMEOUT_MS = 8_000;
 export const RELAY_REQUEST_TIMEOUT_MS = 8_000;
 
 /**
- * How long to wait for all per-relay verdicts (online/offline checks via
- * NIP-66 monitors) before treating remaining unknowns as skippable.
- * Applied as a React-layer `setTimeout` in report components.
+ * Cap for the relay list checks. They find the lists, then the copies on the
+ * account's own relays, then probe every listed relay.
  */
-export const VERDICT_TIMEOUT_MS = 15_000;
+export const RELAY_LIST_TIMEOUT_MS = 25_000;
 
 /**
  * The Maximum time to wait for the entire loader to complete.

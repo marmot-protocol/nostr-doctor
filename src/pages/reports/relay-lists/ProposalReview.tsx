@@ -1,0 +1,127 @@
+import { useState } from "react";
+import type {
+  ListProposal,
+  ProposalEntry,
+} from "../../../lib/relays/repair.ts";
+import { displayRelay } from "./display.ts";
+
+function Entries({
+  title,
+  entries,
+  color,
+}: {
+  title: string;
+  entries: ProposalEntry[];
+  color?: string;
+}) {
+  if (entries.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-1">
+      <h5 className={`text-xs font-semibold ${color ?? ""}`}>{title}</h5>
+      <ul className="flex flex-col gap-1">
+        {entries.map((entry) => (
+          <li key={entry.url} className="flex flex-col text-xs">
+            <span className="font-mono break-all">
+              {displayRelay(entry.url)}
+            </span>
+            {entry.reason && (
+              <span className="text-base-content/60">{entry.reason}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Shows exactly what will change. Nothing is signed until Apply. */
+export function ProposalReview({
+  proposals,
+  listName,
+  isDraft,
+  children,
+  onApply,
+  onCancel,
+}: {
+  proposals: ListProposal[];
+  listName: (kind: number) => string;
+  /** Signed out: changes are queued for signing at the end. */
+  isDraft: boolean;
+  children?: React.ReactNode;
+  onApply: () => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function apply() {
+    setSaving(true);
+    setError(null);
+    try {
+      await onApply();
+    } catch (reason) {
+      setError(
+        reason instanceof Error ? reason.message : "Couldn't save the changes.",
+      );
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-4 rounded-xl border border-primary/40 p-4">
+      <h4 className="text-sm font-semibold">Review changes</h4>
+      {proposals.map((proposal) => (
+        <div key={proposal.kind} className="flex flex-col gap-2">
+          {proposals.length > 1 && (
+            <p className="text-sm font-medium">{listName(proposal.kind)}</p>
+          )}
+          <Entries
+            title="Removing"
+            entries={proposal.removing}
+            color="text-error"
+          />
+          <Entries
+            title="Adding"
+            entries={proposal.adding}
+            color="text-success"
+          />
+          <Entries
+            title="Keeping"
+            entries={proposal.keeping.map((url) => ({ url, reason: "" }))}
+          />
+        </div>
+      ))}
+      {children}
+      {error && (
+        <p role="alert" className="text-xs text-error">
+          {error}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <button
+          className="btn btn-primary btn-sm flex-1"
+          onClick={apply}
+          disabled={saving}
+        >
+          {saving ? (
+            <span
+              className="loading loading-spinner loading-xs"
+              aria-label="Saving"
+            />
+          ) : isDraft ? (
+            "Queue changes"
+          ) : (
+            "Apply changes"
+          )}
+        </button>
+        <button
+          className="btn btn-ghost btn-sm flex-1"
+          onClick={onCancel}
+          disabled={saving}
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -4,7 +4,14 @@ import {
   type NostrEvent,
 } from "applesauce-core/helpers";
 import { isMarmotRelayUrl } from "../pages/reports/marmot-diagnostics.ts";
-import { DEFAULT_RELAYS, pool } from "./relay.ts";
+import { DEFAULT_RELAYS, LOOKUP_RELAYS, pool } from "./relay.ts";
+import {
+  GENERAL_LIST_KIND,
+  INBOX_LIST_KIND,
+  relayEntries,
+  REPLACEMENT_RELAYS,
+} from "./relays/lists.ts";
+import { relayPolicy } from "./relays/policy.ts";
 
 /** NIP-10 event-reference relay hints route deletion requests to observed copies. */
 export function deletionRelayHints(event: EventTemplate): string[] {
@@ -20,13 +27,30 @@ export function deletionRelayHints(event: EventTemplate): string[] {
   );
 }
 
+/** Relay lists also go wherever other people's apps look them up. */
+function relayListTargets(event: EventTemplate): string[] {
+  if (event.kind !== GENERAL_LIST_KIND && event.kind !== INBOX_LIST_KIND)
+    return [];
+  const own =
+    event.kind === GENERAL_LIST_KIND
+      ? relayEntries(event.kind, event.tags)
+          .filter((entry) => entry.write)
+          .map((entry) => entry.url)
+      : [];
+  return [
+    ...LOOKUP_RELAYS,
+    ...REPLACEMENT_RELAYS,
+    ...own.filter((url) => relayPolicy(url) === "allowed"),
+  ];
+}
+
 export async function publishReportEvent(
   event: NostrEvent,
   outboxes?: string[],
 ) {
   const required = deletionRelayHints(event);
   const responses = await pool.publish(
-    relaySet(outboxes, DEFAULT_RELAYS, required),
+    relaySet(outboxes, DEFAULT_RELAYS, relayListTargets(event), required),
     event,
   );
   const accepted = relaySet(
@@ -39,4 +63,6 @@ export async function publishReportEvent(
     throw new Error(
       `Deletion request was not acknowledged by: ${missing.join(", ")}. Retry to reach those relays.`,
     );
+  if (accepted.length === 0)
+    throw new Error("No relay accepted the change. Try again.");
 }
