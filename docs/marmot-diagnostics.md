@@ -68,13 +68,13 @@ not guarantee discovery of every historical copy across the network.
 
 ## Implementation and limits
 
-The implementation uses pinned `ts-mls@2.0.0-rc.16` for MLS parsing, canonical
+The implementation uses pinned `ts-mls@2.0.0` for MLS parsing, canonical
 serialization, signature domain separation and reference hashing, and pinned
-Noble 2.2 cryptographic primitives. The small patch in `patches/` exposes existing
+Noble 2.4 cryptographic primitives. The small patch in `patches/` exposes existing
 upstream functions through a narrow `ts-mls/diagnostics` entrypoint. It changes no
 upstream parser or cryptographic algorithm. The exact dependency and patch are
-locked; changes need the regression/vector checks below. The upstream dependency
-is a release candidate, and this integration is not an independent security audit.
+locked; changes need the regression/vector checks below. This integration is not
+an independent security audit.
 
 Marmot's draft-10 component dictionary and identity-proof rules are a local
 validation layer over MLS. See `src/lib/marmot/`. Full group state is never
