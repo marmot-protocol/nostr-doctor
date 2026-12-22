@@ -216,7 +216,25 @@ describe("freshness and the device limit", () => {
       secondary({ createdAt: edge - 1 }),
     ]).devices;
     expect(device.fresh).toBe(true);
+    expect(device.standard).toBe(true);
     expect(device.postQuantum).toBe(false);
+  });
+  it("does not call a device ready without a fresh classical package", () => {
+    for (const specs of [
+      [secondary()],
+      [primary({ createdAt: edge - 1 }), secondary()],
+    ]) {
+      const state = report(specs);
+      expect(state.devices[0]).toMatchObject({ fresh: true, standard: false });
+      const { status, summary } = keyPackageOutcome(state, NOW);
+      expect(status).toBe("warning");
+      expect(summary).toContain("Post-quantum chats only");
+    }
+  });
+  it("does not offer suites that Marmot groups never use", () => {
+    const state = report([{ slot: PRIMARY, suite: 2 }]);
+    expect(state.devices).toEqual([]);
+    expect(state.currentPackages[0].status).toBe("unsupported-mls");
   });
   it("limits an invite to 20 devices, newest first, counting pairs once", () => {
     const specs = Array.from({ length: 20 }, (_, i) => ({
@@ -278,6 +296,31 @@ describe("removing packages", () => {
       DERIVED,
     ]);
     expect(slotsRemovedWith(DERIVED, currentPackages)).toEqual([DERIVED]);
+  });
+  it("includes the derived slot a package supports when it was not found", () => {
+    const { currentPackages } = report([primary()]);
+    expect(slotsRemovedWith(PRIMARY, currentPackages)).toEqual([
+      PRIMARY,
+      DERIVED,
+    ]);
+  });
+  it("stays quick when requests name many packages", () => {
+    const deletions = Array.from({ length: 60 }, (_, n) =>
+      signed(
+        5,
+        NOW - n,
+        Array.from({ length: 200 }, (_, i) => [
+          "e",
+          slotOf(n * 200 + i + 1_000),
+        ]),
+      ),
+    );
+    const start = performance.now();
+    report(
+      Array.from({ length: 60 }, (_, n) => ({ slot: slotOf(n + 1) })),
+      deletions,
+    );
+    expect(performance.now() - start).toBeLessThan(5_000);
   });
   it("does not repeat packages a slot request already covers", () => {
     const { currentPackages, events } = report([
@@ -382,6 +425,15 @@ describe("KeyPackage outcome", () => {
     expect(result.status).toBe("warning");
     expect(result.summary).toContain("could not verify");
   });
+  it("mentions recent packages it could not verify before old ones", () => {
+    const state = report([
+      primary({ createdAt: old }),
+      { slot: slotOf(2), result: { status: "unverified" } },
+    ]);
+    expect(keyPackageOutcome(state, NOW).summary).toContain(
+      "Couldn't verify the recent invite packages",
+    );
+  });
   it("reports an unusable package as an error only when the search finished", () => {
     expect(outcome([primary({ result: invalid() })]).status).toBe("error");
     expect(outcome([primary({ result: invalid() })], [], [RELAY]).status).toBe(
@@ -403,9 +455,11 @@ describe("KeyPackage outcome", () => {
 
 describe("KeyPackage page", () => {
   const render = (specs: Spec[], complete = true) =>
+    renderState(report(specs), complete);
+  const renderState = (data: ReturnType<typeof report>, complete = true) =>
     renderToStaticMarkup(
       createElement(ReportContent, {
-        loaderState: { data: report(specs), complete },
+        loaderState: { data, complete },
         subject: { pubkey: PUBKEY } as User,
         account: null,
         publish: async () => {},
@@ -430,6 +484,16 @@ describe("KeyPackage page", () => {
     ]);
     expect(html).toContain("<bdi>&lt;img src=x onerror=alert(1)&gt;</bdi>");
     expect(html).not.toContain("<img");
+  });
+  it("names the package a relay is missing", () => {
+    const state = report([primary(), secondary()]);
+    const pq = state.devices[0].packages.find(
+      (pkg) => pkg.mls?.ciphersuite === PQ,
+    )!;
+    pq.missingFromRelays = ["wss://b.example"];
+    const html = renderState(state);
+    expect(html).toContain("post-quantum invite package");
+    expect(html).not.toContain("This invite package is not");
   });
   it("separates packages that could not be verified from unusable ones", () => {
     const unknown = render([primary({ result: { status: "unverified" } })]);

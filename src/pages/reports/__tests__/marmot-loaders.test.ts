@@ -42,6 +42,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("../../../lib/relay.ts", () => ({
   LOOKUP_RELAYS: ["wss://lookup.example/"],
+  DEFAULT_RELAYS: ["wss://default.example/"],
   pool: { relay: mocks.relay },
 }));
 vi.mock("../../../lib/store.ts", () => ({ eventLoader: mocks.rawList }));
@@ -146,7 +147,9 @@ describe("Marmot streaming loaders", () => {
     collect(packagesLoader(subject(of([OUTBOX]))));
     vi.advanceTimersByTime(EVENT_LOAD_TIMEOUT_MS);
     expect(request.mock.calls.length).toBeGreaterThan(0);
-    for (const [filter] of request.mock.calls as unknown as [Filter][]) {
+    for (const filter of (
+      request.mock.calls as unknown as [Filter[]][]
+    ).flatMap(([filters]) => filters)) {
       expect(filter.kinds).not.toContain(443);
       expect(filter.kinds).not.toContain(10051);
     }
@@ -160,7 +163,7 @@ describe("Marmot streaming loaders", () => {
       url,
       authRequiredForRead$: of(false),
       supported$: NEVER,
-      req: (filter: Filter) =>
+      req: ([filter]: Filter[]) =>
         filter.kinds?.includes(CURRENT_KEY_PACKAGE_KIND)
           ? answered(candidate)
           : NEVER,
@@ -173,6 +176,11 @@ describe("Marmot streaming loaders", () => {
     expect(values.at(-1)?.complete).toBe(true);
     expect(values.at(-1)?.data.currentPackages[0].id).toBe(candidate.id);
     expect(values.at(-1)?.data.nip65WriteRelays).toEqual([]);
+    // Index relays rarely hold packages, so common relays are searched as well.
+    expect(values.at(-1)?.data.currentQueryRelays).toEqual([
+      "wss://default.example/",
+      LOOKUP,
+    ]);
   });
 
   it("preserves events before EOSE and while adding late outboxes", () => {
@@ -183,7 +191,7 @@ describe("Marmot streaming loaders", () => {
       url,
       authRequiredForRead$: of(false),
       supported$: NEVER,
-      req: (filter: Filter) => {
+      req: ([filter]: Filter[]) => {
         if (
           url === LOOKUP &&
           filter.kinds?.includes(CURRENT_KEY_PACKAGE_KIND)
@@ -288,7 +296,7 @@ describe("dedicated legacy cleanup", () => {
     mocks.relay.mockImplementation((url: string) => ({
       url,
       authRequiredForRead$: of(false),
-      req: (filter: Filter) => request(url, filter),
+      req: ([filter]: Filter[]) => request(url, filter),
     }));
     const values = collect(cleanupLoader(subject(of([OUTBOX]))));
     vi.advanceTimersByTime(EVENT_LOAD_TIMEOUT_MS);

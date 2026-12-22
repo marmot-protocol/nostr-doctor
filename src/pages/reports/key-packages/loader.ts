@@ -11,7 +11,7 @@ import {
   takeUntil,
   timer,
 } from "rxjs";
-import { LOOKUP_RELAYS } from "../../../lib/relay.ts";
+import { DEFAULT_RELAYS, LOOKUP_RELAYS } from "../../../lib/relay.ts";
 import { LOADER_TIMEOUT_MS } from "../../../lib/timeouts.ts";
 import { combineLatestByValue } from "../../../observable/operator/combine-latest-by-value.ts";
 import { discoverOutboxes, requestRelayEvents } from "../marmot-loaders.ts";
@@ -35,17 +35,26 @@ export type KeyPackagesState = {
   incompleteRelays: string[];
 };
 
+/** Index relays rarely hold packages, so without a list try common relays. */
+const relaysToSearch = (outboxes: string[]) =>
+  relaySet(outboxes.length ? outboxes : DEFAULT_RELAYS, LOOKUP_RELAYS);
+
 export function createLoader(user: User) {
   const outboxes$ = discoverOutboxes(user);
-  const queryRelays$ = outboxes$.pipe(
-    map((outboxes) => relaySet(outboxes, LOOKUP_RELAYS)),
-  );
+  const queryRelays$ = outboxes$.pipe(map(relaysToSearch));
   const current$ = queryRelays$.pipe(
     combineLatestByValue((relay) =>
-      requestRelayEvents(relay, {
-        kinds: [CURRENT_KEY_PACKAGE_KIND, DELETE_EVENT_KIND],
-        authors: [user.pubkey],
-      }),
+      // Relays cap each filter, so other deletions must not crowd these out.
+      requestRelayEvents(
+        relay,
+        { kinds: [CURRENT_KEY_PACKAGE_KIND], authors: [user.pubkey] },
+        {
+          kinds: [DELETE_EVENT_KIND],
+          authors: [user.pubkey],
+          "#k": [String(CURRENT_KEY_PACKAGE_KIND)],
+        },
+        { kinds: [DELETE_EVENT_KIND], authors: [user.pubkey] },
+      ),
     ),
     startWith(new Map<string, RelayFetch>()),
     shareReplay(1),
@@ -87,7 +96,7 @@ export function createLoader(user: User) {
       );
       return {
         nip65WriteRelays: outboxes,
-        currentQueryRelays: relaySet(outboxes, LOOKUP_RELAYS),
+        currentQueryRelays: relaysToSearch(outboxes),
         currentPackages,
         devices: groupKeyPackageDevices(currentPackages, now),
         incompleteRelays: fetches

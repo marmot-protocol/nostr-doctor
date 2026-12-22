@@ -3,6 +3,7 @@ import { finalizeEvent } from "applesauce-core/helpers";
 import { EventFactory } from "applesauce-core/event-factory";
 import { buildLegacyCleanup } from "../legacy-cleanup.ts";
 import {
+  deletedItems,
   deletionRelayHints,
   publishReportEvent,
 } from "../../deletion-relays.ts";
@@ -150,6 +151,42 @@ describe("legacy cleanup requests", () => {
     await expect(publishReportEvent(request)).rejects.toThrow(
       "not acknowledged",
     );
+  });
+  it("needs one of the account's own relays to accept a removal without hints", async () => {
+    const removal = finalizeEvent(
+      {
+        kind: 5,
+        created_at: 1,
+        content: "",
+        tags: [["a", `30443:${"a".repeat(64)}:slot`]],
+      },
+      secret,
+    );
+    const own = ["wss://one.example/", "wss://two.example/"];
+    mocks.publish.mockResolvedValue([
+      { from: "wss://default.example/", ok: true },
+      { from: "wss://one.example/", ok: false },
+    ]);
+    await expect(publishReportEvent(removal, own)).rejects.toThrow(
+      "own relays",
+    );
+    await expect(publishReportEvent(removal)).resolves.toBeUndefined();
+    mocks.publish.mockResolvedValue([{ from: "wss://two.example/", ok: true }]);
+    await expect(publishReportEvent(removal, own)).resolves.toBeUndefined();
+  });
+  it("lists the events and slots a removal names", async () => {
+    const event = await signed(1);
+    const removal = {
+      ...event,
+      kind: 5,
+      tags: [
+        ["e", "id"],
+        ["a", `30443:${event.pubkey}:slot:part`],
+        ["k", "30443"],
+      ],
+    };
+    expect(deletedItems(removal)).toEqual(["id", "slot:part"]);
+    expect(deletedItems({ ...removal, kind: 1 })).toEqual([]);
   });
   it("ignores invalid hints and does not use event references on other kinds as publish destinations", async () => {
     const event = await signed(1);

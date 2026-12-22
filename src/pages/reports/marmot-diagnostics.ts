@@ -12,6 +12,7 @@ import type { KeyPackageValidation } from "../../lib/marmot/key-package-validati
 import { deriveSuiteSlot } from "../../lib/marmot/publication-slot.ts";
 import {
   CLASSICAL_SUITE,
+  isMarmotSuite,
   POST_QUANTUM_SUITE,
   referenceHexLength,
 } from "../../lib/marmot/suites.ts";
@@ -76,6 +77,8 @@ export type KeyPackageDevice = {
   fresh: boolean;
   /** Among the devices an invite may add at once. */
   withinInviteLimit: boolean;
+  /** A fresh classical package, which every existing classical group needs. */
+  standard: boolean;
   postQuantum: boolean;
 };
 
@@ -124,6 +127,21 @@ export function collapseCurrentReplacements(
   return [...byAddress.values()].sort(latestFirst);
 }
 
+const exactTargets = new WeakMap<NostrEvent, Set<string>>();
+
+/** Event ids and addresses a request names, read once however often it is used. */
+function deletionTargets(deletion: NostrEvent): Set<string> {
+  let targets = exactTargets.get(deletion);
+  if (!targets) {
+    targets = new Set([
+      ...getDeleteIds(deletion),
+      ...getDeleteAddressStrings(deletion),
+    ]);
+    exactTargets.set(deletion, targets);
+  }
+  return targets;
+}
+
 const derivedTargets = new WeakMap<NostrEvent, Map<number, Set<string>>>();
 
 /** Slots derived from every slot a request names. Requests are untrusted and
@@ -135,7 +153,7 @@ function derivedDeletionTargets(deletion: NostrEvent, suite: number) {
   if (!slots) {
     const prefix = `${CURRENT_KEY_PACKAGE_KIND}:${deletion.pubkey}:`;
     slots = new Set();
-    for (const target of new Set(getDeleteAddressStrings(deletion))) {
+    for (const target of deletionTargets(deletion)) {
       if (!target.startsWith(prefix)) continue;
       const slot = deriveSuiteSlot(target.slice(prefix.length), suite);
       if (slot) slots.add(slot);
@@ -159,10 +177,10 @@ export function deletionTargetsEvent(
     return false;
   }
 
-  if (getDeleteIds(deletion).includes(event.id)) return true;
+  if (deletionTargets(deletion).has(event.id)) return true;
   const address = getReplaceableAddress(event);
   if (address === null || deletion.created_at < event.created_at) return false;
-  if (getDeleteAddressStrings(deletion).includes(address)) return true;
+  if (deletionTargets(deletion).has(address)) return true;
   return (
     ciphersuite !== undefined &&
     ciphersuite !== CLASSICAL_SUITE &&
@@ -335,6 +353,11 @@ export function summarizeCurrentPackages(
               (check) =>
                 check.status === "fail" || check.status === "unverified",
             )?.detail ?? detail);
+      if (status === "valid" && !isMarmotSuite(mls.ciphersuite)) {
+        status = "unsupported-mls";
+        detail =
+          "a valid MLS package, but Marmot groups do not use its ciphersuite";
+      }
     }
     if (
       deletions.some((deletion) =>
@@ -409,14 +432,16 @@ function byInviteRank(a: CurrentKeyPackage, b: CurrentKeyPackage): number {
   );
 }
 
+/** Published recently enough for an invite to pick it. */
+export const isFreshPackage = (pkg: CurrentKeyPackage, now: number) =>
+  now - pkg.createdAt <= KEY_PACKAGE_FRESHNESS_SECONDS;
+
 /** Group each slot's selected package into the devices an inviter would see. */
 export function groupKeyPackageDevices(
   packages: CurrentKeyPackage[],
   now: number,
 ): KeyPackageDevice[] {
   const candidates = packages.filter((pkg) => pkg.selected);
-  const isFresh = (pkg: CurrentKeyPackage) =>
-    now - pkg.createdAt <= KEY_PACKAGE_FRESHNESS_SECONDS;
   const groups = new Map<string, CurrentKeyPackage[]>();
   for (const pkg of candidates)
     if (pkg.mls?.ciphersuite === CLASSICAL_SUITE)
@@ -443,7 +468,7 @@ export function groupKeyPackageDevices(
 
   return [...groups]
     .map(([slot, members]) => {
-      const fresh = members.filter(isFresh);
+      const fresh = members.filter((pkg) => isFreshPackage(pkg, now));
       return {
         slot,
         members,
@@ -462,6 +487,7 @@ export function groupKeyPackageDevices(
       createdAt: Math.max(...members.map((pkg) => pkg.createdAt)),
       fresh: fresh.length > 0,
       withinInviteLimit: index < MAX_INVITED_DEVICES,
+      standard: fresh.some((pkg) => pkg.mls?.ciphersuite === CLASSICAL_SUITE),
       postQuantum: fresh.some(
         (pkg) => pkg.mls?.ciphersuite === POST_QUANTUM_SUITE,
       ),
@@ -470,7 +496,8 @@ export function groupKeyPackageDevices(
 
 /**
  * Slots to delete with a device's slot. Requests that name only a primary slot
- * leave derived slots on relays, so each known derived slot is listed as well.
+ * leave derived slots on relays, so each known derived slot is listed as well,
+ * and so is one its primary package supports but no relay has shown us.
  */
 export function slotsRemovedWith(
   slot: string,
@@ -490,7 +517,14 @@ export function slotsRemovedWith(
         bySuite.get(mls.ciphersuite) === publicationSlot,
     )
     .map((pkg) => pkg.publicationSlot);
-  return [...new Set([slot, ...derived])];
+  const supported = packages.some(
+    ({ mls, publicationSlot }) =>
+      publicationSlot === slot &&
+      mls?.ciphersuite === CLASSICAL_SUITE &&
+      mls.supportedCiphersuites?.includes(POST_QUANTUM_SUITE),
+  );
+  const expected = supported && deriveSuiteSlot(slot, POST_QUANTUM_SUITE);
+  return [...new Set([slot, ...derived, ...(expected ? [expected] : [])])];
 }
 
 /**

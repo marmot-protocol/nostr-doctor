@@ -15,6 +15,7 @@ import {
   type CurrentKeyPackage,
   type KeyPackageDevice,
 } from "../marmot-diagnostics.ts";
+import { POST_QUANTUM_SUITE } from "../../../lib/marmot/suites.ts";
 import type { SectionProps } from "../accordion-types.ts";
 import type { KeyPackagesState } from "./loader.ts";
 import type {
@@ -138,17 +139,21 @@ function AppName({ packages }: { packages: CurrentKeyPackage[] }) {
 }
 
 function RelayNotes({ packages }: { packages: CurrentKeyPackage[] }) {
-  const missing = new Set(packages.flatMap((pkg) => pkg.missingFromRelays));
   const unchecked = new Set(packages.flatMap((pkg) => pkg.uncheckedRelays));
   return (
     <>
-      {missing.size > 0 && (
-        <p className="text-xs text-base-content/70 break-words">
-          This invite package is not on every relay this account publishes to
-          (not found on {[...missing].join(", ")}). People can still find it on
-          the others.
-        </p>
-      )}
+      {packages
+        .filter((pkg) => pkg.missingFromRelays.length > 0)
+        .map((pkg) => (
+          <p key={pkg.id} className="text-xs text-base-content/70 break-words">
+            {pkg.mls?.ciphersuite === POST_QUANTUM_SUITE
+              ? "This device's post-quantum invite package"
+              : "This invite package"}{" "}
+            is not on every relay this account publishes to (not found on{" "}
+            {pkg.missingFromRelays.join(", ")}). People can still find it on the
+            others.
+          </p>
+        ))}
       {unchecked.size > 0 && (
         <p className="text-xs text-base-content/70 break-words">
           We could not check these relays: {[...unchecked].join(", ")}.
@@ -161,16 +166,19 @@ function RelayNotes({ packages }: { packages: CurrentKeyPackage[] }) {
 function RemoveButton({
   label,
   queued,
+  disabled,
   onToggle,
 }: {
   label: string;
   queued: boolean;
+  disabled: boolean;
   onToggle: () => void;
 }) {
   return (
     <button
       className={`btn btn-xs self-end ${queued ? "btn-warning" : "btn-ghost"}`}
       aria-pressed={queued}
+      disabled={disabled}
       onClick={onToggle}
     >
       {queued ? "Will request removal (undo)" : label}
@@ -191,6 +199,7 @@ function DeviceCard({
   number,
   linkedCount,
   queued,
+  locked,
   onToggle,
 }: {
   device: KeyPackageDevice;
@@ -198,10 +207,12 @@ function DeviceCard({
   /** Other packages that removing this device also covers. */
   linkedCount: number;
   queued: boolean;
+  /** Sending, or already sent, so the choice can no longer change. */
+  locked: boolean;
   /** Absent when the section is only being reviewed. */
   onToggle?: () => void;
 }) {
-  const { packages, fresh, withinInviteLimit, postQuantum } = device;
+  const { packages, fresh, withinInviteLimit, standard, postQuantum } = device;
   const hasWarnings = packages.some((pkg) =>
     pkg.mls?.checks.some((check) => check.status === "warning"),
   );
@@ -213,6 +224,10 @@ function DeviceCard({
           <span className="badge badge-sm badge-ghost">
             Not refreshed recently
           </span>
+        ) : withinInviteLimit && !standard ? (
+          <span className="badge badge-sm badge-warning">
+            Post-quantum chats only
+          </span>
         ) : withinInviteLimit ? (
           <span className="badge badge-sm badge-success">
             Ready for invites
@@ -222,7 +237,7 @@ function DeviceCard({
             Over 20-device limit
           </span>
         )}
-        {postQuantum && (
+        {postQuantum && standard && (
           <span className="badge badge-sm badge-info">Post-quantum ready</span>
         )}
         {fresh && packages.some(keyPackageNeedsAttention) && (
@@ -246,11 +261,17 @@ function DeviceCard({
           there to refresh its invite package.
         </p>
       )}
+      {fresh && !standard && (
+        <p className="text-xs text-base-content/70">
+          This device has no standard invite package refreshed in the last 30
+          days, so most chats may not be able to add it. Opening White Noise or
+          your Marmot app on this device should refresh its standard package.
+        </p>
+      )}
       {fresh && !withinInviteLimit && (
         <p className="text-xs text-base-content/70">
-          An invite can add up to 20 devices per account, starting with the
-          newest, so this device may be left out. Remove devices you no longer
-          use.
+          An invite adds up to 20 devices per account, so this device may be
+          left out. Remove devices you no longer use.
         </p>
       )}
       <RelayNotes packages={packages} />
@@ -259,6 +280,7 @@ function DeviceCard({
         <RemoveButton
           label="Request device removal"
           queued={queued}
+          disabled={locked}
           onToggle={onToggle}
         />
       )}
@@ -272,6 +294,12 @@ function DeviceCard({
       )}
     </Card>
   );
+}
+
+function removalSummary(count: number, isDraft: boolean): string {
+  const requests =
+    count === 1 ? "1 removal request" : `${count} removal requests`;
+  return `${requests} ${isDraft ? "queued" : "sent"}`;
 }
 
 function describeOther(pkg: CurrentKeyPackage): {
@@ -296,6 +324,12 @@ function describeOther(pkg: CurrentKeyPackage): {
     case "malformed":
     case "unsupported-mls":
     case "invalid-mls":
+      if (pkg.mls?.status === "valid")
+        return {
+          label: "Cannot be used",
+          style: "badge-error",
+          note: "Marmot chats cannot use this encryption. If the device still matters, update and open the app that published this package.",
+        };
       return {
         label: "Cannot be used",
         style: "badge-error",
@@ -319,10 +353,12 @@ function describeOther(pkg: CurrentKeyPackage): {
 function OtherPackageCard({
   pkg,
   queued,
+  locked,
   onToggle,
 }: {
   pkg: CurrentKeyPackage;
   queued: boolean;
+  locked: boolean;
   onToggle?: () => void;
 }) {
   const { label, style, note } = describeOther(pkg);
@@ -341,6 +377,7 @@ function OtherPackageCard({
         <RemoveButton
           label="Request package removal"
           queued={queued}
+          disabled={locked}
           onToggle={onToggle}
         />
       )}
@@ -350,6 +387,7 @@ function OtherPackageCard({
 
 export function ReportContent({
   subject,
+  account,
   publish,
   loaderState,
   onDone,
@@ -367,12 +405,15 @@ export function ReportContent({
     (pkg) => !pkg.selected && !pkg.superseded,
   );
   const older = currentPackages.filter((pkg) => pkg.superseded);
+  const observed = new Set(currentPackages.map((pkg) => pkg.publicationSlot));
   const incomplete = (state?.incompleteRelays.length ?? 0) > 0;
   const [queuedSlots, setQueuedSlots] = useState<Set<string>>(new Set());
   const [queuedIds, setQueuedIds] = useState<Set<string>>(new Set());
   const queuedCount = queuedSlots.size + queuedIds.size;
   // Requests already handed over, so a retry does not repeat them.
-  const submitted = useRef(new Set<string>());
+  const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
+  // A retry keeps the first plan's time, so no planned request is dropped.
+  const plannedAt = useRef<number>(undefined);
   const [reported, setReported] = useState(false);
   const [failed, setFailed] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -400,28 +441,52 @@ export function ReportContent({
   async function handleContinue() {
     setFailed(false);
     setPublishing(true);
+    const done = new Set(sent);
     try {
+      plannedAt.current ??= Math.floor(Date.now() / 1000);
       const { slots, ids } = planRemovals(
         queuedSlots,
         queuedIds,
         currentPackages,
-        Math.floor(Date.now() / 1000),
+        plannedAt.current,
       );
       for (const [keys, build] of [
         [slots, (slot: string) => buildSlotDeletion(subject.pubkey, slot)],
         [ids, buildKeyPackageDeletion],
       ] as const)
         for (const key of keys) {
-          if (submitted.current.has(key)) continue;
+          if (done.has(key)) continue;
           await publish(await build(key));
-          submitted.current.add(key);
+          done.add(key);
+          setSent(new Set(done));
         }
-      onContinue();
+      finish(queuedCount);
     } catch {
       setFailed(true);
     } finally {
       setPublishing(false);
     }
+  }
+
+  /** Move on, keeping only what was really requested marked as such. */
+  function finish(requested: number) {
+    if (requested > 0)
+      onDone({
+        status: "fixed",
+        summary: removalSummary(requested, account === null),
+      });
+    onContinue();
+  }
+
+  function continueWithoutRest() {
+    const wasSent = (keys: Set<string>) =>
+      new Set([...keys].filter((key) => sent.has(key)));
+    const slots = wasSent(queuedSlots);
+    const ids = wasSent(queuedIds);
+    setQueuedSlots(slots);
+    setQueuedIds(ids);
+    setFailed(false);
+    finish(slots.size + ids.size);
   }
 
   return (
@@ -468,8 +533,13 @@ export function ReportContent({
                 key={device.slot}
                 device={device}
                 number={index + 1}
-                linkedCount={slots.filter((slot) => !own.includes(slot)).length}
+                linkedCount={
+                  slots.filter(
+                    (slot) => !own.includes(slot) && observed.has(slot),
+                  ).length
+                }
                 queued={queuedSlots.has(device.slot)}
+                locked={publishing || sent.has(device.slot)}
                 onToggle={toggle(setQueuedSlots, device.slot)}
               />
             );
@@ -485,6 +555,7 @@ export function ReportContent({
               key={pkg.id}
               pkg={pkg}
               queued={queuedIds.has(pkg.id)}
+              locked={publishing || sent.has(pkg.id)}
               onToggle={toggle(setQueuedIds, pkg.id)}
             />
           ))}
@@ -511,12 +582,20 @@ export function ReportContent({
 
       {failed && (
         <p className="text-error text-sm">
-          The removal request could not be sent. Try again.
+          {sent.size > 0
+            ? "Some removal requests were sent, but at least one failed. You can try again, and requests already sent will not be repeated."
+            : "The removal request could not be sent. Try again."}
         </p>
       )}
       {!isDoneSection && !isLoading && queuedCount > 0 && (
-        <button className="btn btn-ghost btn-sm" onClick={onContinue}>
-          Continue without removing anything
+        <button
+          className="btn btn-ghost btn-sm"
+          disabled={publishing}
+          onClick={continueWithoutRest}
+        >
+          {sent.size > 0
+            ? "Continue without sending the rest"
+            : "Continue without removing anything"}
         </button>
       )}
       {!isDoneSection && (

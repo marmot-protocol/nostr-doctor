@@ -27,6 +27,17 @@ export function deletionRelayHints(event: EventTemplate): string[] {
   );
 }
 
+/** What a deletion request names: event ids, then the slots of addresses. */
+export function deletedItems(event: NostrEvent): string[] {
+  if (event.kind !== 5) return [];
+  const named = (name: string) =>
+    event.tags.filter((tag) => tag[0] === name && tag[1]).map((tag) => tag[1]);
+  return [
+    ...named("e"),
+    ...named("a").map((address) => address.split(":").slice(2).join(":")),
+  ].filter(Boolean);
+}
+
 /** Retired and unsafe relays are never contacted, even while still listed. */
 const usable = (urls: string[]) =>
   urls.filter((url) => relayPolicy(url) === "allowed");
@@ -67,6 +78,13 @@ export async function publishReportEvent(
   if (missing.length)
     throw new Error(
       `Deletion request was not acknowledged by: ${missing.join(", ")}. Retry to reach those relays.`,
+    );
+  // Marmot apps read invite packages from the account's own write relays, so a
+  // removal that only other relays accepted has not reached anyone.
+  const own = event.kind === 5 && !required.length ? usable(outboxes) : [];
+  if (own.length && !relaySet(own).some((relay) => accepted.includes(relay)))
+    throw new Error(
+      "None of this account's own relays accepted the removal. Try again.",
     );
   if (accepted.length === 0)
     throw new Error("No relay accepted the change. Try again.");

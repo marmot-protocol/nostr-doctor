@@ -1,6 +1,9 @@
 import type { SectionOutcome } from "./accordion-types.ts";
 import type { KeyPackagesState } from "./key-packages/loader.ts";
-import type { CurrentKeyPackage } from "./marmot-diagnostics.ts";
+import {
+  isFreshPackage,
+  type CurrentKeyPackage,
+} from "./marmot-diagnostics.ts";
 
 /** A usable package that still has something worth improving or rechecking. */
 export function keyPackageNeedsAttention(pkg: CurrentKeyPackage): boolean {
@@ -13,7 +16,10 @@ export function keyPackageNeedsAttention(pkg: CurrentKeyPackage): boolean {
 const UNUSABLE = ["malformed", "unsupported-mls", "invalid-mls"];
 const EXPIRED = ["expired", "relay-expired"];
 
-export function keyPackageOutcome(state: KeyPackagesState): SectionOutcome {
+export function keyPackageOutcome(
+  state: KeyPackagesState,
+  now = Math.floor(Date.now() / 1000),
+): SectionOutcome {
   const { currentPackages, devices } = state;
   const incomplete = state.incompleteRelays.length > 0;
   if (!currentPackages.length)
@@ -41,6 +47,12 @@ export function keyPackageOutcome(state: KeyPackagesState): SectionOutcome {
   if (!usable.length) {
     // More packages may exist on relays that did not answer.
     const unusableStatus = incomplete ? "warning" : "error";
+    if (devices.length && unverified.some((pkg) => isFreshPackage(pkg, now)))
+      return {
+        status: "warning",
+        summary:
+          "Couldn't verify the recent invite packages. The verified ones are over 30 days old.",
+      };
     if (devices.length)
       return {
         status: "warning",
@@ -71,20 +83,28 @@ export function keyPackageOutcome(state: KeyPackagesState): SectionOutcome {
     };
   }
 
+  const ready = usable.filter((device) => device.standard);
+  if (!ready.length)
+    return {
+      status: "warning",
+      summary:
+        "Post-quantum chats only. Open White Noise or your Marmot app to refresh.",
+    };
+
   const attention =
     incomplete ||
     !state.nip65WriteRelays.length ||
     unusable.length > 0 ||
     unverified.length > 0 ||
-    fresh.length > usable.length ||
+    fresh.length > ready.length ||
     usable.some((device) => device.packages.some(keyPackageNeedsAttention));
   const old = devices.length - fresh.length + expired.length;
   return {
     status: attention ? "warning" : "clean",
     summary: [
-      usable.length === 1
+      ready.length === 1
         ? "1 device ready for invites"
-        : `${usable.length} devices ready for invites`,
+        : `${ready.length} devices ready for invites`,
       usable.some((device) => device.postQuantum) ? ", post-quantum ready" : "",
       old ? `; ${old} more not refreshed recently` : "",
       attention ? "; some items need a look" : "",
