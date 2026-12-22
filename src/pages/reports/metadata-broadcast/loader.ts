@@ -9,7 +9,8 @@
 //            combineLatestByIndex of per-relay streams
 //
 // State updates relay-by-relay and event-by-event as copies arrive.
-// The page layer applies takeUntil(timer(N)) + toLoaderState().
+// The page layer applies takeUntil(timer(N)) + toLoaderState(), then keeps up
+// with later changes to the relay list through followRelays().
 // ---------------------------------------------------------------------------
 
 import type { User } from "applesauce-common/casts";

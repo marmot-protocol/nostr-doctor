@@ -10,6 +10,8 @@ import {
 } from "../../../../lib/relay-copies.ts";
 import {
   copiesOutcome,
+  followUpOutcome,
+  isRetry,
   judgeCopies,
   sendOutcome,
   settleRelays,
@@ -25,9 +27,13 @@ function relay(
   return { ...events.reduce(addCopy, NO_COPIES), status };
 }
 
-function judge(...relays: RelayCopies[]) {
+function verdictOf(...relays: RelayCopies[]) {
   const map = new Map(relays.map((r, i) => [`wss://${i}.example/`, r]));
-  const verdict = judgeCopies(map, newestCopies(relays));
+  return judgeCopies(map, newestCopies(relays));
+}
+
+function judge(...relays: RelayCopies[]) {
+  const verdict = verdictOf(...relays);
   return { ...verdict, outcome: copiesOutcome(verdict, true) };
 }
 
@@ -121,5 +127,59 @@ describe("sendOutcome", () => {
 
   it("reports an error when nothing was accepted", () => {
     expect(send(["refused"], ["silent"]).status).toBe("error");
+  });
+});
+
+describe("after a send", () => {
+  const url = "wss://a.example/";
+  const answered = new Map([
+    [url, [{ event: newest, outcome: "silent" as const }]],
+  ]);
+
+  it("tells a retry from a relay or version that was never sent", () => {
+    expect(isRetry([{ url, events: [newest] }], answered)).toBe(true);
+    expect(isRetry([], answered)).toBe(true);
+    expect(isRetry([{ url, events: [older, newest] }], answered)).toBe(false);
+    expect(
+      isRetry([{ url: "wss://b.example/", events: [newest] }], answered),
+    ).toBe(false);
+  });
+
+  it("counts only the answers it is given", () => {
+    const verdict = verdictOf(relay([newest]), relay([older]));
+    const accepted = new Map([
+      [url, [{ event: newest, outcome: "accepted" as const }]],
+    ]);
+    expect(followUpOutcome(verdict, true, accepted, false)).toEqual({
+      status: "fixed",
+      summary: "1 relay updated",
+    });
+  });
+});
+
+describe("followUpOutcome", () => {
+  it("withdraws a good outcome when a relay needs an update", () => {
+    const verdict = verdictOf(relay([newest]), relay([]));
+    expect(followUpOutcome(verdict, true, null, true)).toEqual({
+      status: "warning",
+      summary:
+        "Something changed since the check, so relays may need an update",
+    });
+    expect(followUpOutcome(verdict, true, null, false)).toBeNull();
+  });
+
+  it("withdraws a good outcome when a new relay cannot be checked", () => {
+    const verdict = verdictOf(relay([newest]), relay([], "failed"));
+    expect(followUpOutcome(verdict, true, null, true)).toMatchObject({
+      status: "warning",
+      summary: "1 up to date, 1 not checked",
+    });
+    expect(followUpOutcome(verdict, true, null, false)).toBeNull();
+  });
+
+  it("reports a clean result only when the relay list was found", () => {
+    const verdict = verdictOf(relay([newest]));
+    expect(followUpOutcome(verdict, true, null, false)?.status).toBe("clean");
+    expect(followUpOutcome(verdict, false, null, false)).toBeNull();
   });
 });

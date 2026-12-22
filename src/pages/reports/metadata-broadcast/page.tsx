@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { NostrEvent } from "applesauce-core/helpers";
 import { use$ } from "applesauce-react/hooks";
 import { draftEvents$ } from "../../../lib/draftEvents.ts";
@@ -19,11 +19,14 @@ import {
 import { pool } from "../../../lib/relay.ts";
 import { eventStore } from "../../../lib/store.ts";
 import { publishToRelay } from "../../../observable/loaders/publish-to-relay.ts";
-import type { SectionProps } from "../accordion-types.ts";
+import type { SectionOutcome, SectionProps } from "../accordion-types.ts";
+import { followRelays } from "./follow-relays.ts";
 import { METADATA_KINDS, type MetadataBroadcastState } from "./loader.ts";
 import {
   copiesOutcome,
   countOutcomes,
+  followUpOutcome,
+  isRetry,
   judgeCopies,
   relayStates,
   sendOutcome,
@@ -295,6 +298,8 @@ function ResultBanner({
   );
 }
 
+const NO_RELAYS: ReadonlyMap<string, RelayCopies> = new Map();
+
 // ---------------------------------------------------------------------------
 // ReportContent
 // ---------------------------------------------------------------------------
@@ -306,17 +311,35 @@ export function ReportContent({
   onContinue,
   isDoneSection,
 }: SectionProps<MetadataBroadcastState>) {
-  const isLoading = !loaderState?.complete;
-  const state = loaderState?.data;
-
-  const [results, setResults] = useState<ReadonlyMap<string, SendResult[]>>(
-    new Map(),
+  const loaded = loaderState?.complete ?? false;
+  const loader = loaderState?.data;
+  // The relay list can change after the loader has finished with it.
+  const followed = use$(
+    () =>
+      loaded
+        ? followRelays(subject, {
+            relays: settleRelays(loader?.relays ?? new Map()),
+            hasOutboxes: loader?.hasOutboxes ?? false,
+          })
+        : undefined,
+    [subject.pubkey, loaded],
   );
+  const checked = followed?.relays ?? loader?.relays ?? NO_RELAYS;
+  const known = followed?.known ?? checked;
+  const hasOutboxes = followed?.hasOutboxes ?? false;
+  const isLoading =
+    !followed ||
+    [...checked.values()].some(({ status }) => status === "checking");
+
+  const [allResults, setAllResults] = useState<
+    ReadonlyMap<string, SendResult[]>
+  >(new Map());
   const [sending, setSending] = useState<{
     done: number;
     total: number;
   } | null>(null);
-  const [reportedClean, setReportedClean] = useState(false);
+  /** Whether the last reported outcome said that nothing is left to do. */
+  const settled = useRef(false);
 
   const drafts = use$(draftEvents$);
   const stored = use$(
@@ -328,10 +351,11 @@ export function ReportContent({
     [subject.pubkey],
   );
 
-  const checked = useMemo(() => {
-    const relays = state?.relays ?? new Map<string, RelayCopies>();
-    return isLoading ? relays : settleRelays(relays);
-  }, [state?.relays, isLoading]);
+  // Answers from relays that have left the list no longer matter.
+  const results = useMemo(
+    () => new Map([...allResults].filter(([url]) => checked.has(url))),
+    [allResults, checked],
+  );
   const relays = useMemo(
     () => withAccepted(checked, results),
     [checked, results],
@@ -341,12 +365,12 @@ export function ReportContent({
   const newest = useMemo(
     () =>
       newestCopies(
-        relays.values(),
+        known.values(),
         (stored ?? []).filter((event) =>
           isGenuine(event, subject.pubkey, METADATA_KINDS),
         ),
       ),
-    [relays, stored, subject.pubkey],
+    [known, stored, subject.pubkey],
   );
   const verdict = useMemo(() => judgeCopies(relays, newest), [relays, newest]);
   const pending = useMemo(
@@ -360,43 +384,48 @@ export function ReportContent({
       (a, b) => Number(needy.has(b)) - Number(needy.has(a)),
     );
   }, [checked, newest]);
+  // A relay that joined after sending still needs its first send.
+  const sent = results.size > 0 && isRetry(pending, results);
   const changedThisVisit = Object.values(drafts ?? {}).some(
     (draft) => newest.get(draft.kind)?.id === draft.id,
   );
 
+  function report(outcome: SectionOutcome) {
+    settled.current = outcome.status === "clean" || outcome.status === "fixed";
+    onDone(outcome);
+  }
+
+  const isSending = sending !== null;
   useEffect(() => {
-    if (isLoading || results.size > 0) return;
-    if (verdict.status === "current" && state?.hasOutboxes) {
-      setReportedClean(true);
-      onDone(copiesOutcome(verdict, state?.hasOutboxes ?? false));
-    } else if (reportedClean && verdict.status === "needs-update") {
-      setReportedClean(false);
-      onDone({
-        status: "warning",
-        summary:
-          "Something changed since the check, so relays may need an update",
-      });
-    }
+    if (isLoading || isSending) return;
+    const outcome = followUpOutcome(
+      verdict,
+      hasOutboxes,
+      sent ? results : null,
+      settled.current,
+    );
+    if (outcome) report(outcome);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLoading, verdict.status]);
+  }, [isLoading, isSending, sent, results, verdict, hasOutboxes]);
 
   async function handleSend() {
     setSending({ done: 0, total: pending.length });
-    const next = new Map(results);
+    const next = new Map(allResults);
     await sendUpdates(pending, publishToRelay, (url, relayResults) => {
       next.set(url, mergeResults(next.get(url), relayResults));
-      setResults(new Map(next));
+      setAllResults(new Map(next));
       setSending(
         (current) => current && { ...current, done: current.done + 1 },
       );
     });
     setSending(null);
-    onDone(sendOutcome(next));
+    // Reported here as well because the page may be gone by now.
+    report(sendOutcome(next));
   }
 
   function handleLeave() {
-    if (results.size === 0)
-      onDone(copiesOutcome(verdict, state?.hasOutboxes ?? false));
+    if (!sent)
+      report(copiesOutcome({ ...verdict, plan: pending }, hasOutboxes));
     onContinue();
   }
 
@@ -414,7 +443,7 @@ export function ReportContent({
     </ul>
   );
 
-  if (isLoading) {
+  if (isLoading && !isSending) {
     return (
       <div className="flex flex-col gap-3 py-2">
         <div className="flex items-center gap-4">
@@ -430,7 +459,8 @@ export function ReportContent({
           <button
             className="btn btn-ghost btn-sm w-full"
             onClick={() => {
-              onDone({ status: "skipped", summary: "Skipped" });
+              if (results.size === 0)
+                report({ status: "skipped", summary: "Skipped" });
               onContinue();
             }}
           >
@@ -440,8 +470,6 @@ export function ReportContent({
       </div>
     );
   }
-
-  const sent = results.size > 0;
 
   return (
     <div className="flex flex-col gap-4 py-2">
@@ -459,7 +487,7 @@ export function ReportContent({
       ) : sent ? (
         <ResultBanner results={results} />
       ) : (
-        <VerdictBanner verdict={verdict}>
+        <VerdictBanner verdict={{ ...verdict, plan: pending }}>
           {changedThisVisit && verdict.status === "needs-update" && (
             <p>
               {
@@ -474,7 +502,7 @@ export function ReportContent({
               }
             </p>
           )}
-          {!state?.hasOutboxes && (
+          {!hasOutboxes && (
             <p>
               We could not find this account's own relay list. We checked only
               the public relays that apps use to look up accounts.

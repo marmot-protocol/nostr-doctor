@@ -140,3 +140,44 @@ export function sendOutcome(
     return { status: "warning", summary: `${ok} of ${total} relays updated` };
   return { status: "error", summary: "No relays updated" };
 }
+
+/**
+ * True when every planned event was already sent to its relay, so sending again
+ * is only a retry. False once a relay joins the list or a newer version exists.
+ */
+export function isRetry(
+  plan: readonly RelayUpdate[],
+  results: ReadonlyMap<string, readonly SendResult[]>,
+): boolean {
+  return plan.every(({ url, events }) => {
+    const sent = new Set(results.get(url)?.map(({ event }) => event.id));
+    return events.every(({ id }) => sent.has(id));
+  });
+}
+
+/**
+ * The outcome to report without the user doing anything, or null to leave the
+ * last one in place.
+ *
+ * @param results - Answers to the last send, once nothing new is left to send
+ * @param settled - Whether the last outcome said that nothing is left to do
+ */
+export function followUpOutcome(
+  verdict: CopiesVerdict,
+  hasOutboxes: boolean,
+  results: ReadonlyMap<string, readonly SendResult[]> | null,
+  settled: boolean,
+): SectionOutcome | null {
+  if (results) return sendOutcome(results);
+  if (verdict.status === "needs-update")
+    return settled
+      ? {
+          status: "warning",
+          summary:
+            "Something changed since the check, so relays may need an update",
+        }
+      : null;
+  return settled || (verdict.status === "current" && hasOutboxes)
+    ? copiesOutcome(verdict, hasOutboxes)
+    : null;
+}
