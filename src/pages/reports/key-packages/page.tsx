@@ -460,7 +460,7 @@ export function ReportContent({
           done.add(key);
           setSent(new Set(done));
         }
-      finish(queuedCount);
+      finish(done.size);
     } catch {
       setFailed(true);
     } finally {
@@ -481,12 +481,10 @@ export function ReportContent({
   function continueWithoutRest() {
     const wasSent = (keys: Set<string>) =>
       new Set([...keys].filter((key) => sent.has(key)));
-    const slots = wasSent(queuedSlots);
-    const ids = wasSent(queuedIds);
-    setQueuedSlots(slots);
-    setQueuedIds(ids);
+    setQueuedSlots(wasSent(queuedSlots));
+    setQueuedIds(wasSent(queuedIds));
     setFailed(false);
-    finish(slots.size + ids.size);
+    finish(sent.size);
   }
 
   return (

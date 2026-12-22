@@ -236,6 +236,21 @@ describe("freshness and the device limit", () => {
     expect(state.devices).toEqual([]);
     expect(state.currentPackages[0].status).toBe("unsupported-mls");
   });
+  it("keeps post-quantum-only devices from using up the invite limit", () => {
+    const state = report([
+      ...Array.from({ length: 20 }, (_, i) => ({
+        slot: slotOf(i + 1),
+        suite: PQ,
+        createdAt: NOW - 1,
+      })),
+      primary({ createdAt: NOW - 1000 }),
+    ]);
+    expect(state.devices[0]).toMatchObject({
+      slot: PRIMARY,
+      withinInviteLimit: true,
+    });
+    expect(keyPackageOutcome(state, NOW).summary).toContain("1 device ready");
+  });
   it("limits an invite to 20 devices, newest first, counting pairs once", () => {
     const specs = Array.from({ length: 20 }, (_, i) => ({
       slot: slotOf(i + 1),

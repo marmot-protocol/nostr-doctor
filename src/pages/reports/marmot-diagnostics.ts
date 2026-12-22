@@ -473,21 +473,24 @@ export function groupKeyPackageDevices(
         slot,
         members,
         fresh,
+        standard: fresh.some((pkg) => pkg.mls?.ciphersuite === CLASSICAL_SUITE),
         best: [...(fresh.length ? fresh : members)].sort(byInviteRank)[0],
       };
     })
     .sort(
       (a, b) =>
         Number(b.fresh.length > 0) - Number(a.fresh.length > 0) ||
+        // Standard chats skip the rest, which must not use up their places.
+        Number(b.standard) - Number(a.standard) ||
         byInviteRank(a.best, b.best),
     )
-    .map(({ slot, members, fresh }, index) => ({
+    .map(({ slot, members, fresh, standard }, index) => ({
       slot,
       packages: members,
       createdAt: Math.max(...members.map((pkg) => pkg.createdAt)),
       fresh: fresh.length > 0,
       withinInviteLimit: index < MAX_INVITED_DEVICES,
-      standard: fresh.some((pkg) => pkg.mls?.ciphersuite === CLASSICAL_SUITE),
+      standard,
       postQuantum: fresh.some(
         (pkg) => pkg.mls?.ciphersuite === POST_QUANTUM_SUITE,
       ),
