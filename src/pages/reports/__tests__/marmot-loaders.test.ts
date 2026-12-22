@@ -3,7 +3,6 @@ import {
   BehaviorSubject,
   map,
   filter,
-  throwError,
   NEVER,
   of,
   Subject,
@@ -25,22 +24,12 @@ import {
   createLoader as packagesLoader,
   type KeyPackagesState,
 } from "../key-packages/loader.ts";
-import {
-  createLoader as relaysLoader,
-  type KeyPackageRelayListState,
-} from "../key-package-relays/loader.ts";
-import { ReqCloseError } from "applesauce-relay";
 import { requestRelayEvents, discoverRelayList } from "../marmot-loaders.ts";
-import { keyPackageOutcome, marmotRelayOutcome } from "../marmot-outcomes.ts";
+import { keyPackageOutcome } from "../marmot-outcomes.ts";
 import { hasUnresolvedChecks } from "../../../lib/sectionOutcomes.ts";
-import RelayReport from "../key-package-relays/page.tsx";
 import LegacyCleanupReport from "../marmot-legacy-cleanup/page.tsx";
 import { createLoader as cleanupLoader } from "../marmot-legacy-cleanup/loader.ts";
-import {
-  CURRENT_INBOX_RELAYS_KIND,
-  CURRENT_KEY_PACKAGE_KIND,
-  GIFT_WRAP_KIND,
-} from "../marmot-diagnostics.ts";
+import { CURRENT_KEY_PACKAGE_KIND } from "../marmot-diagnostics.ts";
 import {
   EVENT_LOAD_TIMEOUT_MS,
   LOADER_TIMEOUT_MS,
@@ -49,15 +38,11 @@ import {
 const mocks = vi.hoisted(() => ({
   relay: vi.fn(),
   list: vi.fn(),
-  verdict: vi.fn(),
   rawList: vi.fn(),
 }));
 vi.mock("../../../lib/relay.ts", () => ({
   LOOKUP_RELAYS: ["wss://lookup.example/"],
   pool: { relay: mocks.relay },
-}));
-vi.mock("../../../lib/relay-monitors.ts", () => ({
-  relayVerdict: mocks.verdict,
 }));
 vi.mock("../../../lib/store.ts", () => ({ eventLoader: mocks.rawList }));
 
@@ -101,6 +86,9 @@ function collect<T>(source: Observable<T>) {
   return values;
 }
 
+/** Everything a relay sends when it answers a request in full. */
+const answered = (...events: NostrEvent[]) => of(...events, "EOSE" as const);
+
 beforeEach(() => {
   vi.useFakeTimers();
   mocks.list.mockReturnValue(NEVER);
@@ -133,12 +121,11 @@ beforeEach(() => {
       );
     },
   );
-  mocks.verdict.mockReturnValue(NEVER);
   mocks.relay.mockImplementation((url: string) => ({
     url,
     authRequiredForRead$: of(false),
     supported$: NEVER,
-    request: () => NEVER,
+    req: () => NEVER,
   }));
 });
 afterEach(() => {
@@ -149,15 +136,14 @@ afterEach(() => {
 
 describe("Marmot streaming loaders", () => {
   it("never fetches legacy kinds during current readiness checks", () => {
-    const request = vi.fn(() => of());
+    const request = vi.fn(() => answered());
     mocks.relay.mockImplementation((url: string) => ({
       url,
       authRequiredForRead$: of(false),
       supported$: of([9]),
-      request,
+      req: request,
     }));
     collect(packagesLoader(subject(of([OUTBOX]))));
-    collect(relaysLoader(subject(of([OUTBOX]))));
     vi.advanceTimersByTime(EVENT_LOAD_TIMEOUT_MS);
     expect(request.mock.calls.length).toBeGreaterThan(0);
     for (const [filter] of request.mock.calls as unknown as [Filter][]) {
@@ -168,14 +154,15 @@ describe("Marmot streaming loaders", () => {
       mocks.rawList.mock.calls.every(([args]) => args.kind !== 10051),
     ).toBe(true);
   });
+
   it("searches lookup relays immediately without NIP-65 or legacy metadata", () => {
     mocks.relay.mockImplementation((url: string) => ({
       url,
       authRequiredForRead$: of(false),
       supported$: NEVER,
-      request: (filter: Filter) =>
+      req: (filter: Filter) =>
         filter.kinds?.includes(CURRENT_KEY_PACKAGE_KIND)
-          ? of(candidate)
+          ? answered(candidate)
           : NEVER,
     }));
     const values = collect(
@@ -196,7 +183,7 @@ describe("Marmot streaming loaders", () => {
       url,
       authRequiredForRead$: of(false),
       supported$: NEVER,
-      request: (filter: Filter) => {
+      req: (filter: Filter) => {
         if (
           url === LOOKUP &&
           filter.kinds?.includes(CURRENT_KEY_PACKAGE_KIND)
@@ -226,7 +213,7 @@ describe("Marmot streaming loaders", () => {
     mocks.relay.mockReturnValue({
       authRequiredForRead$: of(false),
       supported$: NEVER,
-      request: () => events,
+      req: () => events,
     });
     const values = collect(packagesLoader(subject(of([LOOKUP]))));
     events.next(candidate);
@@ -235,41 +222,13 @@ describe("Marmot streaming loaders", () => {
     expect(values.at(-1)?.data.incompleteRelays).toContain(LOOKUP);
   });
 
-  it("keeps discovered inboxes and live verdicts before the 10-second deadline", () => {
-    const verdict = new BehaviorSubject("online");
-    mocks.verdict.mockReturnValue(verdict); // Does not complete until after the page deadline.
-    mocks.list.mockImplementation((kind: number) =>
-      kind === CURRENT_INBOX_RELAYS_KIND ? of([INBOX]) : NEVER,
-    );
-    const values = collect(relaysLoader(subject(of([OUTBOX]))));
-    expect(values.at(-1)?.data.currentInboxRelayUrls).toEqual([INBOX]);
-    expect(values.at(-1)?.data.currentRelays[INBOX].verdict).toBe("online");
-    vi.advanceTimersByTime(EVENT_LOAD_TIMEOUT_MS);
-    expect(values.at(-1)?.complete).toBe(true);
-    expect(values.at(-1)?.data.currentInboxRelayUrls).toEqual([INBOX]);
-    expect(values.at(-1)?.data.currentRelays[INBOX].giftWrapRetrieval).toBe(
-      "unknown",
-    );
-  });
-
-  it("discovers inboxes when the account has no outbox list", () => {
-    mocks.list.mockImplementation((kind: number) =>
-      kind === CURRENT_INBOX_RELAYS_KIND ? of([INBOX]) : of(null),
-    );
-    const values = collect(relaysLoader(subject(new BehaviorSubject(null))));
-    expect(values.at(-1)?.data.currentInboxRelayUrls).toEqual([INBOX]);
-    expect(mocks.list).toHaveBeenCalledWith(CURRENT_INBOX_RELAYS_KIND, PUBKEY, [
-      LOOKUP,
-    ]);
-  });
-
   it("replays completed loaders without repeating requests", () => {
     mocks.list.mockReturnValue(of(null));
-    const request = vi.fn(() => of(candidate));
+    const request = vi.fn(() => answered(candidate));
     mocks.relay.mockReturnValue({
       authRequiredForRead$: of(false),
       supported$: of([]),
-      request,
+      req: request,
     });
     const loader = packagesLoader(subject(of([LOOKUP])));
     const first: KeyPackagesState[] = [];
@@ -293,9 +252,9 @@ describe("dedicated legacy cleanup", () => {
     mocks.relay.mockImplementation((url: string) => ({
       url,
       authRequiredForRead$: of(false),
-      request: () => {
-        if (url === LOOKUP) return of(list);
-        if (url === old && ++oldRequests === 1) return of(legacy);
+      req: () => {
+        if (url === LOOKUP) return answered(list);
+        if (url === old && ++oldRequests === 1) return answered(legacy);
         return NEVER;
       },
     }));
@@ -320,16 +279,16 @@ describe("dedicated legacy cleanup", () => {
     const request = vi.fn((url: string, filter: Filter) => {
       expect(filter.kinds).toEqual([443, 10051]);
       expect(filter.authors).toEqual([PUBKEY]);
-      if (url === LOOKUP) return of(listA);
-      if (url === OUTBOX) return of(listB);
-      if (url === oldA) return of(packageA);
-      if (url === oldB) return of(packageB, packageA);
-      return of();
+      if (url === LOOKUP) return answered(listA);
+      if (url === OUTBOX) return answered(listB);
+      if (url === oldA) return answered(packageA);
+      if (url === oldB) return answered(packageB, packageA);
+      return answered();
     });
     mocks.relay.mockImplementation((url: string) => ({
       url,
       authRequiredForRead$: of(false),
-      request: (filter: Filter) => request(url, filter),
+      req: (filter: Filter) => request(url, filter),
     }));
     const values = collect(cleanupLoader(subject(of([OUTBOX]))));
     vi.advanceTimersByTime(EVENT_LOAD_TIMEOUT_MS);
@@ -346,15 +305,15 @@ describe("dedicated legacy cleanup", () => {
     expect(request.mock.calls.filter(([url]) => url === LOOKUP)).toHaveLength(
       1,
     );
-    expect(mocks.verdict).not.toHaveBeenCalled();
   });
+
   it("keeps cleanup candidates from interrupted requests and excludes current or forged data", () => {
     const legacy = signed(443, []);
     const response = new Subject<NostrEvent>();
     mocks.relay.mockImplementation((url: string) => ({
       url,
       authRequiredForRead$: of(false),
-      request: () => response,
+      req: () => response,
     }));
     const values = collect(cleanupLoader(subject(of([]))));
     response.next(legacy);
@@ -402,62 +361,6 @@ describe("dedicated legacy cleanup", () => {
   });
 });
 
-describe("gift-wrap presentation", () => {
-  it("does not identify an opaque gift wrap as a Marmot Welcome", () => {
-    mocks.list.mockImplementation((kind: number) =>
-      kind === CURRENT_INBOX_RELAYS_KIND ? of([INBOX]) : of(null),
-    );
-    mocks.relay.mockImplementation((url: string) => ({
-      url,
-      authRequiredForRead$: of(false),
-      supported$: of([9]),
-      request: () =>
-        of(signed(GIFT_WRAP_KIND, [["p", PUBKEY]], 100, "encrypted")),
-    }));
-    const values = collect(relaysLoader(subject(of([]))));
-    const state = values.at(-1)!.data;
-    expect(state.currentRelays[INBOX].giftWrapRetrieval).toBe("observed");
-    const html = renderRelayReport({ data: state, complete: true });
-    expect(html).toContain("1 encrypted kind 1059 gift wrap(s) observed");
-    expect(html).toContain("their encrypted contents are not inspected");
-    expect(html).not.toContain("Welcome observed");
-    expect(html).not.toContain(candidate.content);
-  });
-
-  it("shows Skip and partial inbox rows during loading", () => {
-    const html = renderRelayReport({
-      complete: false,
-      data: {
-        nip65WriteRelays: [],
-        writeRelays: {},
-        invalidWriteUrls: [],
-        invalidInboxUrls: [],
-        discoveryComplete: false,
-        currentInboxRelayUrls: [INBOX],
-        currentRelays: {},
-      },
-    });
-    expect(html).toContain(INBOX);
-    expect(html).toContain("Skip");
-    expect(html).not.toContain("No current kind 10050 inbox relay list");
-  });
-});
-
-function renderRelayReport(loaderState: LoaderState<KeyPackageRelayListState>) {
-  return renderToStaticMarkup(
-    createElement(RelayReport, {
-      loaderState,
-      subject: subject(of([])),
-      account: null,
-      publish: async () => {},
-      onDone: () => {},
-      onContinue: () => {},
-      isActive: true,
-      isDoneSection: false,
-    }),
-  );
-}
-
 describe("signed transport evidence and relay roles", () => {
   it("ignores forged packages, forged deletions and unrelated signed events", () => {
     const forged = JSON.parse(JSON.stringify(candidate)) as NostrEvent;
@@ -470,7 +373,7 @@ describe("signed transport evidence and relay roles", () => {
     const unrelated = signed(1, []);
     mocks.relay.mockReturnValue({
       authRequiredForRead$: of(false),
-      request: () => of(forged, candidate, forgedDeletion, unrelated),
+      req: () => answered(forged, candidate, forgedDeletion, unrelated),
     });
     const values = collect(
       requestRelayEvents(LOOKUP, { kinds: [30443, 5], authors: [PUBKEY] }),
@@ -481,10 +384,26 @@ describe("signed transport evidence and relay roles", () => {
     expect(values.at(-1)?.data.invalidEvents).toBe(3);
   });
 
+  it("does not count a connection closed before EOSE as an answer", () => {
+    mocks.relay.mockReturnValue({
+      authRequiredForRead$: of(false),
+      req: () => of(candidate),
+    });
+    const values = collect(
+      requestRelayEvents(LOOKUP, { kinds: [30443], authors: [PUBKEY] }),
+    );
+    expect(values.at(-1)?.data).toMatchObject({
+      events: [candidate],
+      complete: true,
+      error: true,
+      authRequired: false,
+    });
+  });
+
   it("rejects another recipient's signed gift wraps", () => {
     mocks.relay.mockReturnValue({
       authRequiredForRead$: of(false),
-      request: () => of(signed(1059, [["p", "f".repeat(64)]])),
+      req: () => answered(signed(1059, [["p", "f".repeat(64)]])),
     });
     const values = collect(
       requestRelayEvents(INBOX, { kinds: [1059], "#p": [PUBKEY] }),
@@ -506,20 +425,6 @@ describe("signed transport evidence and relay roles", () => {
     expect(values.at(-1)?.data.urls).toEqual([INBOX]);
     expect(values.at(-1)?.data.complete).toBe(false);
     expect(values.at(-1)?.data.invalidEvents).toBe(1);
-  });
-
-  it("does not report an absent inbox when only a forged list was received", () => {
-    const forged = {
-      ...JSON.parse(JSON.stringify(signed(10050, [["relay", INBOX]]))),
-      sig: "0".repeat(128),
-    } as NostrEvent;
-    mocks.rawList.mockImplementation(({ kind }: { kind: number }) =>
-      kind === 10050 ? of(forged) : of(signed(kind, [])),
-    );
-    const state = collect(relaysLoader(subject(of([])))).at(-1)!.data;
-    expect(state.currentInboxRelayUrls).toBeUndefined();
-    expect(state.discoveryComplete).toBe(false);
-    expect(marmotRelayOutcome(state).status).toBe("warning");
   });
 
   it("preserves a discovered list if the stream errors before EOSE", () => {
@@ -545,36 +450,12 @@ describe("signed transport evidence and relay roles", () => {
     expect(values.at(-1)?.data.complete).toBe(false);
   });
 
-  it("checks NIP-09 on write relays and treats protected inboxes as expected", () => {
-    mocks.list.mockImplementation((kind: number) =>
-      kind === 10050 ? of([INBOX]) : of(null),
-    );
-    mocks.verdict.mockReturnValue(of("online"));
-    let inboxNip11Reads = 0;
-    mocks.relay.mockImplementation((url: string) => ({
-      url,
-      authRequiredForRead$: of(false),
-      get supported$() {
-        if (url === INBOX) inboxNip11Reads++;
-        return of(url === OUTBOX ? [9] : []);
-      },
-      request: () =>
-        throwError(() => new ReqCloseError("auth-required: recipient only")),
-    }));
-    const values = collect(relaysLoader(subject(of([OUTBOX]))));
-    const state = values.at(-1)!.data;
-    expect(state.writeRelays[OUTBOX].deleteSupport).toBe("advertised");
-    expect(state.currentRelays[INBOX].giftWrapRetrieval).toBe("auth-required");
-    expect(inboxNip11Reads).toBe(0);
-    expect(marmotRelayOutcome(state).status).toBe("clean");
-    expect(renderRelayReport({ complete: true, data: state })).toContain(
-      "not a delivery failure",
-    );
-  });
-
   it("does not wait on a previously observed authentication requirement", () => {
     const request = vi.fn(() => NEVER);
-    mocks.relay.mockReturnValue({ authRequiredForRead$: of(true), request });
+    mocks.relay.mockReturnValue({
+      authRequiredForRead$: of(true),
+      req: request,
+    });
     const values = collect(
       requestRelayEvents(INBOX, { kinds: [1059], "#p": [PUBKEY] }),
     );
@@ -582,26 +463,11 @@ describe("signed transport evidence and relay roles", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("does not report missing NIP-11 advertisements as proven failure", () => {
-    mocks.list.mockImplementation((kind: number) =>
-      kind === 10050 ? of([INBOX]) : of(null),
-    );
-    mocks.verdict.mockReturnValue(of("online"));
-    mocks.relay.mockReturnValue({
-      authRequiredForRead$: of(false),
-      supported$: of([]),
-      request: () => of(),
-    });
-    const state = collect(relaysLoader(subject(of([OUTBOX])))).at(-1)!.data;
-    expect(state.writeRelays[OUTBOX].deleteSupport).toBe("not-advertised");
-    expect(marmotRelayOutcome(state).status).toBe("warning");
-  });
-
   it("does not report public KeyPackage metadata as fully healthy MLS", () => {
     mocks.list.mockReturnValue(of(null));
     mocks.relay.mockReturnValue({
       authRequiredForRead$: of(false),
-      request: () => of(candidate),
+      req: () => answered(candidate),
     });
     const state = collect(packagesLoader(subject(of([LOOKUP])))).at(-1)!.data;
     expect(keyPackageOutcome(state).status).toBe("warning");

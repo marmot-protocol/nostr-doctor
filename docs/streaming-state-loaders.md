@@ -719,8 +719,8 @@ import { loadAddressableEvent } from "src/observable/loaders/load-addressable-ev
 // Probe a relay for NIP-42 auth enforcement (completes after first result)
 import { probeRelayAuth } from "src/observable/loaders/probe-relay-auth.ts";
 
-// Compute online/offline verdict for a relay via NIP-66 monitors
-import { relayVerdict } from "src/lib/relay-monitors.ts";
+// Check relays from this browser and against NIP-66 monitor reports
+import { checkRelays } from "src/lib/relays/health.ts";
 
 // Merge relay URL arrays, deduplicate, ignore undefined/null entries
 import { relaySet } from "applesauce-core/helpers";

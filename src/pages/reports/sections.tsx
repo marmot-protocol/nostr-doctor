@@ -2,16 +2,17 @@
 // REPORT_SECTIONS — ordered registry of all diagnostic accordion sections.
 // ---------------------------------------------------------------------------
 
+import { RELAY_LIST_TIMEOUT_MS } from "../../lib/timeouts.ts";
 import type { ReportSectionDefinition } from "./accordion-types.ts";
 
 import { createLoader as createProfileMetadataLoader } from "./profile-metadata/loader.ts";
 import { ReportContent as ProfileMetadataContent } from "./profile-metadata/page.tsx";
 
-import deadRelaysLoader from "./dead-relays/loader.ts";
-import { ReportContent as DeadRelaysContent } from "./dead-relays/page.tsx";
+import { createLoader as createRelayListsLoader } from "./relay-lists/loader.ts";
+import { ReportContent as RelayListsContent } from "./relay-lists/page.tsx";
 
-import { createLoader as createKeyPackageRelaysLoader } from "./key-package-relays/loader.ts";
-import { ReportContent as KeyPackageRelaysContent } from "./key-package-relays/page.tsx";
+import { createLoader as createOtherRelayListsLoader } from "./other-relay-lists/loader.ts";
+import { ReportContent as OtherRelayListsContent } from "./other-relay-lists/page.tsx";
 
 import { createLoader as createFollowListRelaysLoader } from "./follow-list-relays/loader.ts";
 import { ReportContent as FollowListRelaysContent } from "./follow-list-relays/page.tsx";
@@ -45,20 +46,21 @@ const REPORT_SECTIONS: ReportSectionDefinition<any>[] = [
     Component: FollowListRelaysContent,
   },
   {
-    name: "relay-health",
-    label: "Relay Health",
+    name: "relay-lists",
+    label: "Relay Lists",
     description:
-      "Checks connectivity, NIP-50 search, and DM auth across your main relay lists",
-    createLoader: deadRelaysLoader,
-    Component: DeadRelaysContent,
+      "Checks whether your relays for chat invitations and posts work",
+    createLoader: createRelayListsLoader,
+    timeoutMs: RELAY_LIST_TIMEOUT_MS,
+    Component: RelayListsContent,
   },
   {
-    name: "marmot-key-package-relays",
-    label: "Marmot Relay Discovery",
-    description:
-      "Checks NIP-65 publication relays and kind 10050 Welcome inboxes",
-    createLoader: createKeyPackageRelaysLoader,
-    Component: KeyPackageRelaysContent,
+    name: "other-relay-lists",
+    label: "Other Relay Lists",
+    description: "Checks your favorite and search relays",
+    createLoader: createOtherRelayListsLoader,
+    timeoutMs: RELAY_LIST_TIMEOUT_MS,
+    Component: OtherRelayListsContent,
   },
   {
     name: "metadata-broadcast",

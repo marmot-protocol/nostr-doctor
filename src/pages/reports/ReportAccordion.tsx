@@ -56,7 +56,10 @@ function SectionLoader<TState = any>({
       if (!ready) return undefined;
       return section
         .createLoader(subject)
-        .pipe(takeUntil(timer(EVENT_LOAD_TIMEOUT_MS)), toLoaderState());
+        .pipe(
+          takeUntil(timer(section.timeoutMs ?? EVENT_LOAD_TIMEOUT_MS)),
+          toLoaderState(),
+        );
     },
     // Re-create only if subject or readiness changes
     [subject.pubkey, section.name, ready],
