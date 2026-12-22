@@ -1,0 +1,125 @@
+import type { NostrEvent } from "applesauce-core/helpers";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NOW, signed } from "../../../../lib/__tests__/signed-events.ts";
+import {
+  addCopy,
+  newestCopies,
+  NO_COPIES,
+  type RelayCopies,
+  type SendOutcome,
+} from "../../../../lib/relay-copies.ts";
+import {
+  copiesOutcome,
+  judgeCopies,
+  sendOutcome,
+  settleRelays,
+} from "../verdict.ts";
+
+const older = signed(0, NOW - 100);
+const newest = signed(0, NOW - 50);
+
+function relay(
+  events: NostrEvent[],
+  status: RelayCopies["status"] = "checked",
+): RelayCopies {
+  return { ...events.reduce(addCopy, NO_COPIES), status };
+}
+
+function judge(...relays: RelayCopies[]) {
+  const map = new Map(relays.map((r, i) => [`wss://${i}.example/`, r]));
+  const verdict = judgeCopies(map, newestCopies(relays));
+  return { ...verdict, outcome: copiesOutcome(verdict, true) };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW * 1000);
+});
+afterEach(() => vi.useRealTimers());
+
+describe("judgeCopies", () => {
+  it("does not accept an old copy as good enough", () => {
+    expect(judge(relay([newest]), relay([older]))).toMatchObject({
+      status: "needs-update",
+      plan: [{ url: "wss://1.example/", events: [newest] }],
+      outcome: { status: "skipped", summary: "1 relay not updated" },
+    });
+  });
+
+  it("is clean only when every relay was checked", () => {
+    expect(judge(relay([newest]), relay([newest]))).toMatchObject({
+      status: "current",
+      outcome: { status: "clean", summary: "2 relays up to date" },
+    });
+    expect(judge(relay([newest]), relay([], "failed"))).toMatchObject({
+      status: "partial",
+      plan: [],
+      outcome: {
+        status: "warning",
+        summary: "1 up to date, 1 not checked",
+      },
+    });
+  });
+
+  it("is not clean when the account's relay list was not found", () => {
+    const verdict = judgeCopies(
+      new Map([["wss://a.example/", relay([newest])]]),
+      newestCopies([relay([newest])]),
+    );
+    expect(copiesOutcome(verdict, false).status).toBe("warning");
+  });
+
+  it("tells nothing found from nothing checked", () => {
+    expect(judge(relay([]), relay([], "failed")).status).toBe("none");
+    expect(judge(relay([], "failed")).status).toBe("unreachable");
+    expect(judge().status).toBe("unreachable");
+  });
+
+  it("leaves copies dated in the future alone", () => {
+    const future = signed(0, NOW + 99_999);
+    expect(judge(relay([future])).status).toBe("future");
+    expect(judge(relay([future]), relay([newest]))).toMatchObject({
+      status: "future",
+      plan: [],
+      outcome: { status: "warning" },
+    });
+  });
+
+  it("counts a relay that never finished as unchecked", () => {
+    const settled = settleRelays(
+      new Map([["wss://a.example/", relay([], "checking")]]),
+    );
+    expect(settled.get("wss://a.example/")!.status).toBe("failed");
+  });
+});
+
+describe("sendOutcome", () => {
+  const send = (...relays: SendOutcome[][]) =>
+    sendOutcome(
+      new Map(
+        relays.map((outcomes, i) => [
+          `wss://${i}.example/`,
+          outcomes.map((outcome) => ({ event: newest, outcome })),
+        ]),
+      ),
+    );
+
+  it("is fixed only when every relay accepted everything", () => {
+    expect(send(["accepted"], ["accepted", "accepted"])).toEqual({
+      status: "fixed",
+      summary: "2 relays updated",
+    });
+  });
+
+  it("reports a partial result as a warning", () => {
+    expect(send(["accepted"], ["silent"], ["refused"])).toEqual({
+      status: "warning",
+      summary: "1 of 3 relays updated",
+    });
+    expect(send(["accepted", "refused"]).status).toBe("warning");
+  });
+
+  it("reports an error when nothing was accepted", () => {
+    expect(send(["refused"], ["silent"]).status).toBe("error");
+  });
+});

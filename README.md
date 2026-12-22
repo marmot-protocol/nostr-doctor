@@ -35,6 +35,7 @@ Nostr Doctor is a guided diagnostic and repair tool for Nostr users. Enter a pub
 - **Profile Fixes:**
   - Image optimization: Resize to 128px? WebP conversion, detect 10MB bloat.
   - Bad JSON/encoding validation.
+  - Compares each relay's copies of the profile and lists with the newest signed ones. Sends updates only to relays that need them and reports what each relay answered.
   - Key packages: Broad relay fetch + count.
 
 - **NIP-05/Well-Known:**

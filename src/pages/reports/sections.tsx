@@ -65,7 +65,8 @@ const REPORT_SECTIONS: ReportSectionDefinition<any>[] = [
   {
     name: "metadata-broadcast",
     label: "Metadata Broadcast",
-    description: "Checks whether your metadata events are on all your relays",
+    description:
+      "Checks whether relays have the latest copy of your profile and lists",
     createLoader: createMetadataBroadcastLoader,
     Component: MetadataBroadcastContent,
   },
