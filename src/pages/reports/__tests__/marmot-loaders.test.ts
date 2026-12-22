@@ -86,6 +86,9 @@ function collect<T>(source: Observable<T>) {
   return values;
 }
 
+/** Everything a relay sends when it answers a request in full. */
+const answered = (...events: NostrEvent[]) => of(...events, "EOSE" as const);
+
 beforeEach(() => {
   vi.useFakeTimers();
   mocks.list.mockReturnValue(NEVER);
@@ -122,7 +125,7 @@ beforeEach(() => {
     url,
     authRequiredForRead$: of(false),
     supported$: NEVER,
-    request: () => NEVER,
+    req: () => NEVER,
   }));
 });
 afterEach(() => {
@@ -133,12 +136,12 @@ afterEach(() => {
 
 describe("Marmot streaming loaders", () => {
   it("never fetches legacy kinds during current readiness checks", () => {
-    const request = vi.fn(() => of());
+    const request = vi.fn(() => answered());
     mocks.relay.mockImplementation((url: string) => ({
       url,
       authRequiredForRead$: of(false),
       supported$: of([9]),
-      request,
+      req: request,
     }));
     collect(packagesLoader(subject(of([OUTBOX]))));
     vi.advanceTimersByTime(EVENT_LOAD_TIMEOUT_MS);
@@ -157,9 +160,9 @@ describe("Marmot streaming loaders", () => {
       url,
       authRequiredForRead$: of(false),
       supported$: NEVER,
-      request: (filter: Filter) =>
+      req: (filter: Filter) =>
         filter.kinds?.includes(CURRENT_KEY_PACKAGE_KIND)
-          ? of(candidate)
+          ? answered(candidate)
           : NEVER,
     }));
     const values = collect(
@@ -180,7 +183,7 @@ describe("Marmot streaming loaders", () => {
       url,
       authRequiredForRead$: of(false),
       supported$: NEVER,
-      request: (filter: Filter) => {
+      req: (filter: Filter) => {
         if (
           url === LOOKUP &&
           filter.kinds?.includes(CURRENT_KEY_PACKAGE_KIND)
@@ -210,7 +213,7 @@ describe("Marmot streaming loaders", () => {
     mocks.relay.mockReturnValue({
       authRequiredForRead$: of(false),
       supported$: NEVER,
-      request: () => events,
+      req: () => events,
     });
     const values = collect(packagesLoader(subject(of([LOOKUP]))));
     events.next(candidate);
@@ -221,11 +224,11 @@ describe("Marmot streaming loaders", () => {
 
   it("replays completed loaders without repeating requests", () => {
     mocks.list.mockReturnValue(of(null));
-    const request = vi.fn(() => of(candidate));
+    const request = vi.fn(() => answered(candidate));
     mocks.relay.mockReturnValue({
       authRequiredForRead$: of(false),
       supported$: of([]),
-      request,
+      req: request,
     });
     const loader = packagesLoader(subject(of([LOOKUP])));
     const first: KeyPackagesState[] = [];
@@ -249,9 +252,9 @@ describe("dedicated legacy cleanup", () => {
     mocks.relay.mockImplementation((url: string) => ({
       url,
       authRequiredForRead$: of(false),
-      request: () => {
-        if (url === LOOKUP) return of(list);
-        if (url === old && ++oldRequests === 1) return of(legacy);
+      req: () => {
+        if (url === LOOKUP) return answered(list);
+        if (url === old && ++oldRequests === 1) return answered(legacy);
         return NEVER;
       },
     }));
@@ -276,16 +279,16 @@ describe("dedicated legacy cleanup", () => {
     const request = vi.fn((url: string, filter: Filter) => {
       expect(filter.kinds).toEqual([443, 10051]);
       expect(filter.authors).toEqual([PUBKEY]);
-      if (url === LOOKUP) return of(listA);
-      if (url === OUTBOX) return of(listB);
-      if (url === oldA) return of(packageA);
-      if (url === oldB) return of(packageB, packageA);
-      return of();
+      if (url === LOOKUP) return answered(listA);
+      if (url === OUTBOX) return answered(listB);
+      if (url === oldA) return answered(packageA);
+      if (url === oldB) return answered(packageB, packageA);
+      return answered();
     });
     mocks.relay.mockImplementation((url: string) => ({
       url,
       authRequiredForRead$: of(false),
-      request: (filter: Filter) => request(url, filter),
+      req: (filter: Filter) => request(url, filter),
     }));
     const values = collect(cleanupLoader(subject(of([OUTBOX]))));
     vi.advanceTimersByTime(EVENT_LOAD_TIMEOUT_MS);
@@ -310,7 +313,7 @@ describe("dedicated legacy cleanup", () => {
     mocks.relay.mockImplementation((url: string) => ({
       url,
       authRequiredForRead$: of(false),
-      request: () => response,
+      req: () => response,
     }));
     const values = collect(cleanupLoader(subject(of([]))));
     response.next(legacy);
@@ -370,7 +373,7 @@ describe("signed transport evidence and relay roles", () => {
     const unrelated = signed(1, []);
     mocks.relay.mockReturnValue({
       authRequiredForRead$: of(false),
-      request: () => of(forged, candidate, forgedDeletion, unrelated),
+      req: () => answered(forged, candidate, forgedDeletion, unrelated),
     });
     const values = collect(
       requestRelayEvents(LOOKUP, { kinds: [30443, 5], authors: [PUBKEY] }),
@@ -381,10 +384,26 @@ describe("signed transport evidence and relay roles", () => {
     expect(values.at(-1)?.data.invalidEvents).toBe(3);
   });
 
+  it("does not count a connection closed before EOSE as an answer", () => {
+    mocks.relay.mockReturnValue({
+      authRequiredForRead$: of(false),
+      req: () => of(candidate),
+    });
+    const values = collect(
+      requestRelayEvents(LOOKUP, { kinds: [30443], authors: [PUBKEY] }),
+    );
+    expect(values.at(-1)?.data).toMatchObject({
+      events: [candidate],
+      complete: true,
+      error: true,
+      authRequired: false,
+    });
+  });
+
   it("rejects another recipient's signed gift wraps", () => {
     mocks.relay.mockReturnValue({
       authRequiredForRead$: of(false),
-      request: () => of(signed(1059, [["p", "f".repeat(64)]])),
+      req: () => answered(signed(1059, [["p", "f".repeat(64)]])),
     });
     const values = collect(
       requestRelayEvents(INBOX, { kinds: [1059], "#p": [PUBKEY] }),
@@ -433,7 +452,10 @@ describe("signed transport evidence and relay roles", () => {
 
   it("does not wait on a previously observed authentication requirement", () => {
     const request = vi.fn(() => NEVER);
-    mocks.relay.mockReturnValue({ authRequiredForRead$: of(true), request });
+    mocks.relay.mockReturnValue({
+      authRequiredForRead$: of(true),
+      req: request,
+    });
     const values = collect(
       requestRelayEvents(INBOX, { kinds: [1059], "#p": [PUBKEY] }),
     );
@@ -445,7 +467,7 @@ describe("signed transport evidence and relay roles", () => {
     mocks.list.mockReturnValue(of(null));
     mocks.relay.mockReturnValue({
       authRequiredForRead$: of(false),
-      request: () => of(candidate),
+      req: () => answered(candidate),
     });
     const state = collect(packagesLoader(subject(of([LOOKUP])))).at(-1)!.data;
     expect(keyPackageOutcome(state).status).toBe("warning");

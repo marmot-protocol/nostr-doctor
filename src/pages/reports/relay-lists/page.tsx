@@ -72,10 +72,15 @@ export function ReportContent({
   const isDraft = account === null;
   const state = loaderState?.data;
   const discovery = state?.discovery;
-  const { current, save, edited } = useListEdits(subject, publish, discovery);
+  const checks = useMemo(() => state?.checks ?? {}, [state?.checks]);
+  const { current, save, saving, edited, unanswered } = useListEdits(
+    subject,
+    publish,
+    discovery,
+    checks,
+  );
   const inbox = current(INBOX_LIST_KIND);
   const general = current(GENERAL_LIST_KIND);
-  const checks = useMemo(() => state?.checks ?? {}, [state?.checks]);
 
   const [reviewing, setReviewing] = useState(false);
   const [trimChoice, setTrimChoice] = useState(false);
@@ -88,7 +93,11 @@ export function ReportContent({
     const inboxEntries = entries(INBOX_LIST_KIND, inbox);
     const generalEntries = entries(GENERAL_LIST_KIND, general);
     const known = (event: NostrEvent | null, kind: number) =>
-      event ? true : discovery && isListMissing(discovery, kind) ? false : null;
+      event
+        ? true
+        : discovery && isListMissing(discovery, kind, checks)
+          ? false
+          : null;
     const hasInbox = known(inbox, INBOX_LIST_KIND);
     const warnings = relayWarnings({
       inbox: inboxEntries,
@@ -121,7 +130,11 @@ export function ReportContent({
           ),
         ],
         hasInbox,
-        hasGeneral: known(general, GENERAL_LIST_KIND),
+        hasGeneral:
+          generalEntries?.length === 0
+            ? false
+            : known(general, GENERAL_LIST_KIND),
+        canPublish: generalEntries?.some((entry) => entry.write) ?? true,
         edited,
         isDraft,
       }),
@@ -148,13 +161,13 @@ export function ReportContent({
   const missingText = (kind: number, whenMissing: string) =>
     isLoading
       ? "Looking for your list…"
-      : discovery && (current(kind) || isListMissing(discovery, kind))
+      : discovery && (current(kind) || isListMissing(discovery, kind, checks))
         ? whenMissing
         : "Couldn't load this list. Too few relays answered to tell whether you have one.";
   const canEdit = (kind: number) =>
     !isLoading &&
     discovery !== undefined &&
-    (current(kind) !== null || isListMissing(discovery, kind));
+    (current(kind) !== null || isListMissing(discovery, kind, checks));
 
   return (
     <div className="flex flex-col gap-4 py-2">
@@ -185,6 +198,7 @@ export function ReportContent({
                 proposals={active.proposals}
                 listName={(kind) => TITLES[kind]}
                 isDraft={isDraft}
+                unanswered={unanswered}
                 onApply={applyAll}
                 onCancel={() => setReviewing(false)}
               >
@@ -206,6 +220,7 @@ export function ReportContent({
             ) : (
               <button
                 className="btn btn-primary btn-sm w-full"
+                disabled={saving}
                 onClick={() => setReviewing(true)}
               >
                 {repairLabel(active.proposals)}
@@ -240,6 +255,7 @@ export function ReportContent({
             )}
             canEdit={canEdit(INBOX_LIST_KIND)}
             isDraft={isDraft}
+            unanswered={unanswered}
             onSave={save}
           />
           <RelayListCard
@@ -254,6 +270,7 @@ export function ReportContent({
             )}
             canEdit={canEdit(GENERAL_LIST_KIND)}
             isDraft={isDraft}
+            unanswered={unanswered}
             onSave={save}
           />
         </>

@@ -181,8 +181,21 @@ function planList({
     (url) => !kept.some((entry) => entry.url === url),
   );
   const min = kind === INBOX_LIST_KIND ? MIN_INBOX_RELAYS : 1;
+  // A list that only reads must not start publishing, and the other way round.
+  const marker =
+    kind !== GENERAL_LIST_KIND || entries.length === 0
+      ? undefined
+      : !entries.some((entry) => entry.write)
+        ? "read"
+        : !entries.some((entry) => entry.read)
+          ? "write"
+          : undefined;
   while (kept.length + adding.length < min && fresh.length > 0)
-    adding.push({ url: fresh.shift()!, reason });
+    adding.push({
+      url: fresh.shift()!,
+      reason: marker === "read" ? "Replacement, for reading only" : reason,
+      marker,
+    });
   if (kept.length + adding.length < min) return "manual";
 
   if (kind === GENERAL_LIST_KIND && adding.length === 0) {

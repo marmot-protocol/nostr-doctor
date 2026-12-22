@@ -39,6 +39,7 @@ export function ProposalReview({
   proposals,
   listName,
   isDraft,
+  unanswered,
   children,
   onApply,
   onCancel,
@@ -47,6 +48,8 @@ export function ProposalReview({
   listName: (kind: number) => string;
   /** Signed out: changes are queued for signing at the end. */
   isDraft: boolean;
+  /** The account's relays that may hold a newer list. */
+  unanswered: string[];
   children?: React.ReactNode;
   onApply: () => Promise<void>;
   onCancel: () => void;
@@ -91,6 +94,13 @@ export function ProposalReview({
           />
         </div>
       ))}
+      {unanswered.length > 0 && (
+        <p className="text-xs text-warning break-words">
+          We couldn&apos;t check all your relays, so saving could replace a
+          newer version of this list from another app. No answer from:{" "}
+          {unanswered.map(displayRelay).join(", ")}
+        </p>
+      )}
       {children}
       {error && (
         <p role="alert" className="text-xs text-error">

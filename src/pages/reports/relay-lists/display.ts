@@ -28,6 +28,8 @@ export function stateNote(
 ): string | null {
   if (check?.state === "offline")
     return `Relay monitors last reached it ${formatDuration(now - (check.offlineSince ?? now))} ago.`;
+  if (check?.monitoredAt !== undefined)
+    return `Your browser couldn't connect. Relay monitors reached it ${formatDuration(now - check.monitoredAt)} ago.`;
   if (check?.state === "unverified")
     return "Your browser couldn't connect. The relay may still be fine.";
   return null;

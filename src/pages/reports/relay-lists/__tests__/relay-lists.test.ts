@@ -70,6 +70,7 @@ describe("relayListsOutcome", () => {
       urls: [url],
       hasInbox: true,
       hasGeneral: true,
+      canPublish: true,
       edited: false,
       isDraft: false,
       ...overrides,
@@ -79,6 +80,7 @@ describe("relayListsOutcome", () => {
     expect(outcome().status).toBe("clean");
     expect(outcome({ hasInbox: false }).status).toBe("warning");
     expect(outcome({ hasGeneral: false }).status).toBe("warning");
+    expect(outcome({ canPublish: false }).summary).toContain("reading only");
     expect(outcome({ checks: {} }).summary).toContain("couldn't be checked");
   });
 
@@ -124,7 +126,11 @@ describe("publishing a relay list", () => {
           ["r", "wss://relay.nostr.band"],
         ],
       }),
-      ["wss://old-outbox.example/"],
+      [
+        "wss://old-outbox.example/",
+        "wss://relay.nostr.band/",
+        "ws://192.168.1.5/",
+      ],
     );
     expect(targets()).toEqual(
       expect.arrayContaining([
@@ -134,7 +140,7 @@ describe("publishing a relay list", () => {
         "wss://write.example/",
       ]),
     );
-    expect(targets().join()).not.toMatch(/read\.example|nostr\.band/);
+    expect(targets().join()).not.toMatch(/read\.example|nostr\.band|192\.168/);
   });
 
   it("does not widen where other events go", async () => {

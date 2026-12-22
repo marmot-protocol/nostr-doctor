@@ -5,6 +5,8 @@
 // how healthy it is, so this check runs before any network probe.
 // ---------------------------------------------------------------------------
 
+import { isMarmotRelayUrl } from "../../pages/reports/marmot-diagnostics.ts";
+
 export type RelayPolicy = "allowed" | "retired" | "invalid" | "unsafe";
 
 const RETIRED_HOSTS = ["relay.nostr.band"];
@@ -66,7 +68,7 @@ function isPublicIpv6(host: string): boolean {
 
 export function relayPolicy(url: string): RelayPolicy {
   const parsed = parse(url);
-  if (!parsed) return "invalid";
+  if (!parsed || !isMarmotRelayUrl(url.trim())) return "invalid";
   const host = parsed.hostname.replace(/\.$/, "").toLowerCase();
   if (RETIRED_HOSTS.includes(host)) return "retired";
   if (parsed.protocol === "ws:") return "unsafe";

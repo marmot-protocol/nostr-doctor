@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 // Other Relay Lists: favorites, search and blocked relays. Blocked relays are
-// shown but never contacted, because the user chose not to connect to them.
+// shown without a health check, because apps should not connect to them.
 // ---------------------------------------------------------------------------
 
 import type { User } from "applesauce-common/casts";
@@ -44,9 +44,10 @@ export type OtherRelayListsState = {
 export const CHECKED_KINDS = [FAVORITE_LIST_KIND, SEARCH_LIST_KIND];
 const KINDS = [...CHECKED_KINDS, BLOCKED_LIST_KIND];
 
-const REFUSED_FOR_ACCESS = /^(auth-required|restricted|rate-limited):/;
+/** Other refusals, like a busy database, say nothing about search. */
+const REFUSED_SEARCH = /^(unsupported|invalid):|unrecogni[sz]ed/i;
 
-/** Asks for one search result. A match proves support; a refusal disproves it. */
+/** Asks for one search result. A match proves support. */
 function probeSearch(url: string): Observable<SearchSupport> {
   return pool
     .relay(url)
@@ -62,8 +63,7 @@ function probeSearch(url: string): Observable<SearchSupport> {
       timeout({ first: RELAY_REQUEST_TIMEOUT_MS }),
       catchError((error: unknown) =>
         of<SearchSupport>(
-          error instanceof ReqCloseError &&
-            !REFUSED_FOR_ACCESS.test(error.message)
+          error instanceof ReqCloseError && REFUSED_SEARCH.test(error.message)
             ? "unsupported"
             : "unknown",
         ),

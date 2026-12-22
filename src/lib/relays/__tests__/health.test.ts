@@ -1,6 +1,19 @@
-import { lastValueFrom, NEVER, of, Subject, throwError, toArray } from "rxjs";
+import {
+  BehaviorSubject,
+  lastValueFrom,
+  NEVER,
+  of,
+  Subject,
+  throwError,
+  toArray,
+} from "rxjs";
 import { describe, expect, it, vi } from "vitest";
-import { checkRelays, relayState, type RelayProbes } from "../health.ts";
+import {
+  checkRelays,
+  monitorReport,
+  relayState,
+  type RelayProbes,
+} from "../health.ts";
 
 const NOW = 1_800_000_000;
 const HOUR = 3600;
@@ -15,7 +28,6 @@ describe("relayState", () => {
     expect(relayState(true, lost, NOW)).toEqual({ state: "healthy" });
   });
   it.each([
-    ["monitors saw it recently", { lastSeen: NOW - HOUR, newestAny: NOW }],
     ["no monitor knows it", { lastSeen: null, newestAny: NOW }],
     [
       "the monitors themselves stopped",
@@ -25,9 +37,41 @@ describe("relayState", () => {
   ])("stays unverified when %s", (_name, monitor) =>
     expect(relayState(false, monitor, NOW)).toEqual({ state: "unverified" }),
   );
+  it("says when monitors still reach a relay this browser cannot", () => {
+    const recent = { lastSeen: NOW - HOUR, newestAny: NOW };
+    expect(relayState(false, recent, NOW)).toEqual({
+      state: "unverified",
+      monitoredAt: NOW - HOUR,
+    });
+  });
   it("keeps checking until both sources answer", () => {
     expect(relayState(undefined, lost, NOW)).toEqual({ state: "checking" });
     expect(relayState(false, undefined, NOW)).toEqual({ state: "checking" });
+  });
+});
+
+describe("monitorReport", () => {
+  const url = "wss://a.example";
+  const report = (created_at: number) => ({
+    created_at,
+    tags: [["d", `${url}/`]],
+  });
+  it("does not judge an outdated copy by the age of another source", () => {
+    const stale = { events: [report(100)], newest: 120 };
+    const current = { events: [], newest: NOW };
+    expect(monitorReport(url, [stale, current])).toEqual({
+      lastSeen: 100,
+      newestAny: 120,
+    });
+  });
+  it("uses the source that saw the relay last", () => {
+    expect(
+      monitorReport(url, [
+        { events: [report(100)], newest: NOW },
+        { events: [report(200)], newest: NOW - 1 },
+      ]),
+    ).toEqual({ lastSeen: 200, newestAny: NOW - 1 });
+    expect(monitorReport(url, [])).toEqual({ lastSeen: null, newestAny: null });
   });
 });
 
@@ -48,6 +92,17 @@ describe("checkRelays", () => {
     expect(checks["wss://ok.example"].state).toBe("healthy");
     expect(used.connection).toHaveBeenCalledExactlyOnceWith("wss://ok.example");
     expect(used.monitors).toHaveBeenCalledExactlyOnceWith(["wss://ok.example"]);
+  });
+
+  it("checks relays a source names at once and stays open", () => {
+    const used = probes();
+    const source = new BehaviorSubject(["wss://a.example"]);
+    const seen: unknown[] = [];
+    const subscription = checkRelays(source, used).subscribe((checks) =>
+      seen.push(checks["wss://a.example"]?.state),
+    );
+    expect(seen.at(-1)).toBe("healthy");
+    subscription.unsubscribe();
   });
 
   it("checks a repeated relay once", async () => {

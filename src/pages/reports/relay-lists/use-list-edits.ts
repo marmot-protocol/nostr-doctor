@@ -7,6 +7,7 @@ import {
   isListMissing,
   type ListDiscovery,
 } from "../../../lib/relays/lists.ts";
+import type { RelayChecks } from "../../../lib/relays/health.ts";
 import {
   proposalTemplate,
   type ListProposal,
@@ -33,8 +34,10 @@ export function useListEdits(
   subject: User,
   publish: SectionProps["publish"],
   discovery: ListDiscovery | undefined,
+  checks?: RelayChecks,
 ) {
   const [own, setOwn] = useState<NostrEvent[]>([]);
+  const [saving, setSaving] = useState(false);
 
   const current = useCallback(
     (kind: number): NostrEvent | null =>
@@ -46,22 +49,38 @@ export function useListEdits(
 
   /** Replacing a list erases the old one, so check for a newer copy first. */
   async function save(proposal: ListProposal) {
-    const { kind, base } = proposal;
-    const latest = await lastValueFrom(discoverLists(subject.pubkey, [kind]));
-    if (latest.answered === 0)
-      throw new Error("No relays answered. Check your connection and retry.");
-    if (changedElsewhere(latest.events[kind], discovery?.events[kind], own))
-      throw new Error(
-        "This list changed since the check. Run the check again to see the latest.",
+    setSaving(true);
+    try {
+      const { kind, base } = proposal;
+      const latest = await lastValueFrom(
+        discoverLists(subject.pubkey, [kind], discovery?.own),
       );
-    if (!base && !latest.events[kind] && !isListMissing(latest, kind))
-      throw new Error(
-        "Couldn't tell if you already have a list. Try again later.",
-      );
-    await publish(proposalTemplate(proposal, Math.floor(Date.now() / 1000)));
-    const saved = eventStore.getReplaceable(kind, subject.pubkey);
-    if (saved) setOwn((events) => [...events, saved]);
+      if (latest.answered === 0)
+        throw new Error("No relays answered. Check your connection and retry.");
+      if (changedElsewhere(latest.events[kind], discovery?.events[kind], own))
+        throw new Error(
+          "This list changed since the check. Run the check again to see the latest.",
+        );
+      if (base && !latest.events[kind])
+        throw new Error(
+          "Couldn't find your current list on any relay, so nothing was saved. Try again later.",
+        );
+      if (!base && !latest.events[kind] && !isListMissing(latest, kind, checks))
+        throw new Error(
+          "Couldn't tell if you already have a list. Try again later.",
+        );
+      await publish(proposalTemplate(proposal, Math.floor(Date.now() / 1000)));
+      const saved = eventStore.getReplaceable(kind, subject.pubkey);
+      if (saved) setOwn((events) => [...events, saved]);
+    } finally {
+      setSaving(false);
+    }
   }
 
-  return { current, save, edited: own.length > 0 };
+  /** The account's relays that may hold a newer list than the one shown. */
+  const unanswered = (discovery?.unanswered ?? []).filter(
+    (url) => checks?.[url]?.state !== "offline",
+  );
+
+  return { current, save, saving, edited: own.length > 0, unanswered };
 }

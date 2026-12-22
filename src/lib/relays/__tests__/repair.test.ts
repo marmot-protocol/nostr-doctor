@@ -143,6 +143,16 @@ describe("planRepair", () => {
     ]);
   });
 
+  it("keeps a read-only list read-only when it replaces a relay", () => {
+    const [proposal] = plan({
+      inbox: inboxOf("eu", "us"),
+      general: event(10002, [["r", url("dead"), "read"]]),
+      checks: checks({ dead: offline }),
+    }).proposals;
+    expect(proposal.tags.length).toBeGreaterThan(0);
+    expect(proposal.tags.every((tag) => tag[2] === "read")).toBe(true);
+  });
+
   it("treats sender restrictions as an inbox problem only", () => {
     const paid = checks({
       a: {

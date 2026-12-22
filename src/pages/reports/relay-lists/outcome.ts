@@ -5,12 +5,27 @@ import type { SectionOutcome } from "../accordion-types.ts";
 export const editedSummary = (isDraft: boolean) =>
   isDraft ? "Relay list changes queued" : "Relay lists updated";
 
+/** A clean result has to cover every relay. */
+export function uncheckedOutcome(
+  urls: string[],
+  checks: RelayChecks,
+): SectionOutcome | null {
+  const unchecked = urls.filter((url) => checks[url]?.state !== "healthy");
+  return unchecked.length === 0
+    ? null
+    : {
+        status: "warning",
+        summary: `No problems found, but ${unchecked.length} of ${urls.length} relays couldn't be checked`,
+      };
+}
+
 export function relayListsOutcome({
   warnings,
   checks,
   urls,
   hasInbox,
   hasGeneral,
+  canPublish,
   edited,
   isDraft,
 }: {
@@ -21,6 +36,8 @@ export function relayListsOutcome({
   /** null when too few relays answered to tell. */
   hasInbox: boolean | null;
   hasGeneral: boolean | null;
+  /** Some general relay takes the account's posts. */
+  canPublish: boolean;
   edited: boolean;
   /** Signed out: edits are queued, not published. */
   isDraft: boolean;
@@ -45,13 +62,14 @@ export function relayListsOutcome({
     return { status: "warning", summary: "Couldn't load all your relay lists" };
   if (!hasGeneral)
     return { status: "warning", summary: "No general relay list found" };
-  if (edited) return { status: "fixed", summary: editedSummary(isDraft) };
-  const unchecked = urls.filter((url) => checks[url]?.state !== "healthy");
-  if (unchecked.length > 0)
+  if (!canPublish)
     return {
       status: "warning",
-      summary: `No problems found, but ${unchecked.length} of ${urls.length} relays couldn't be checked`,
+      summary: "Relays are set for reading only, not publishing",
     };
+  if (edited) return { status: "fixed", summary: editedSummary(isDraft) };
+  const unchecked = uncheckedOutcome(urls, checks);
+  if (unchecked) return unchecked;
   return {
     status: "clean",
     summary:

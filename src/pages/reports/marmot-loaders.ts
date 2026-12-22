@@ -7,7 +7,7 @@ import {
   type Filter,
 } from "applesauce-core/helpers";
 import { defined } from "applesauce-core/observable";
-import { onlyEvents, ReqCloseError } from "applesauce-relay";
+import { ReqCloseError } from "applesauce-relay";
 import {
   catchError,
   defer,
@@ -20,6 +20,7 @@ import {
   shareReplay,
   startWith,
   takeUntil,
+  takeWhile,
   timeout,
   timer,
   switchMap,
@@ -77,25 +78,28 @@ export function requestRelayEvents(relayUrl: string, filter: Filter) {
                   "auth-required: recipient authentication needed",
                 ),
             )
-          : relay.request(filter, { reconnect: false }),
+          : relay.req(filter),
       ),
     );
   }).pipe(
-    onlyEvents(),
+    takeWhile((message) => message !== "EOSE", true),
     materialize(),
     scan((state: RelayFetch, notification): RelayFetch => {
       if (notification.kind === "N") {
         const event = notification.value;
+        if (event === "EOSE") return { ...state, complete: true };
         if (!isVerifiedEvent(event, filter))
           return { ...state, invalidEvents: (state.invalidEvents ?? 0) + 1 };
         return state.events.some((existing) => existing.id === event.id)
           ? state
           : { ...state, events: [...state.events, event] };
       }
+      if (notification.kind === "C" && state.complete) return state;
+      // A connection that closes before EOSE has not answered in full.
       return {
         ...state,
         complete: true,
-        error: notification.kind === "E",
+        error: true,
         authRequired:
           notification.kind === "E" &&
           notification.error instanceof ReqCloseError &&

@@ -14,15 +14,13 @@ import {
 import { displayRelay, stateBadge, stateNote } from "./display.ts";
 import { ProposalReview } from "./ProposalReview.tsx";
 
-/** Both roles is the usual case, so only an exception gets a badge. */
-function RoleBadge({ entry }: { entry: RelayEntry }) {
-  if (entry.read === entry.write) return null;
-  return (
-    <span className="badge badge-ghost badge-sm">
-      {entry.read ? "Read only" : "Write only"}
-    </span>
-  );
-}
+/** Both roles is the usual case, so only an exception is mentioned. */
+const roleNote = (entry: RelayEntry | undefined) =>
+  !entry || entry.read === entry.write
+    ? null
+    : entry.read
+      ? "Read only"
+      : "Write only";
 
 /** One relay list with its checks and a manual editor. */
 export function RelayListCard({
@@ -38,6 +36,7 @@ export function RelayListCard({
   canEdit,
   canBeEmpty = false,
   isDraft,
+  unanswered,
   onSave,
 }: {
   kind: number;
@@ -56,6 +55,8 @@ export function RelayListCard({
   canEdit: boolean;
   canBeEmpty?: boolean;
   isDraft: boolean;
+  /** The account's relays that may hold a newer list. */
+  unanswered: string[];
   onSave: (proposal: ListProposal) => Promise<void>;
 }) {
   const entries = useMemo(
@@ -68,8 +69,8 @@ export function RelayListCard({
   const [input, setInput] = useState("");
   const [inputError, setInputError] = useState<string | null>(null);
   const addedChecks = use$(
-    () => (adding.length > 0 ? checkRelays(of(adding)) : undefined),
-    [adding.join()],
+    () => (checks && adding.length > 0 ? checkRelays(of(adding)) : undefined),
+    [!checks, adding.join()],
   );
   const [now] = useState(() => Math.floor(Date.now() / 1000));
 
@@ -121,6 +122,7 @@ export function RelayListCard({
     const badge = stateBadge(list?.[url]);
     const isRemoving = removing.includes(url);
     const details = [
+      roleNote(entry),
       list?.[url]?.state === "healthy" || list?.[url]?.state === "not-allowed"
         ? relayFault(kind, list[url])?.reason
         : stateNote(list?.[url], now),
@@ -141,7 +143,6 @@ export function RelayListCard({
           ))}
         </div>
         <div className="flex items-center justify-end flex-wrap gap-1 shrink-0 max-w-[50%]">
-          {entry && <RoleBadge entry={entry} />}
           {list && (
             <span className={`badge badge-sm ${badge.color}`}>
               {badge.label}
@@ -192,6 +193,7 @@ export function RelayListCard({
           proposals={[proposal]}
           listName={() => title}
           isDraft={isDraft}
+          unanswered={unanswered}
           onApply={async () => {
             await onSave(proposal);
             reset();
@@ -205,7 +207,7 @@ export function RelayListCard({
           ) : (
             <ul className="flex flex-col divide-y divide-base-200">
               {entries.map((entry) => row(entry.url, checks, entry))}
-              {adding.map((url) => row(url, addedChecks ?? {}))}
+              {adding.map((url) => row(url, checks && (addedChecks ?? {})))}
             </ul>
           )}
           {footnote && (

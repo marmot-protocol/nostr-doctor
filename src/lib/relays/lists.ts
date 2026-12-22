@@ -3,21 +3,11 @@
 // ---------------------------------------------------------------------------
 
 import type { NostrEvent } from "applesauce-core/helpers";
-import {
-  combineLatest,
-  distinctUntilChanged,
-  endWith,
-  ignoreElements,
-  map,
-  merge,
-  Observable,
-  of,
-  shareReplay,
-  switchMap,
-} from "rxjs";
+import { defer, endWith, expand, map, merge, type Observable } from "rxjs";
 import { requestRelayEvents } from "../../pages/reports/marmot-loaders.ts";
 import type { RelayFetch } from "../../pages/reports/marmot-diagnostics.ts";
 import { DEFAULT_RELAYS, LOOKUP_RELAYS } from "../relay.ts";
+import type { RelayChecks } from "./health.ts";
 import { canonicalRelay, relayPolicy } from "./policy.ts";
 
 export const INBOX_LIST_KIND = 10050;
@@ -79,6 +69,10 @@ export type ListDiscovery = {
   events: Partial<Record<number, NostrEvent>>;
   /** Relays that answered the request in full. */
   answered: number;
+  /** The account's own write relays, where its newest lists should be. */
+  own: string[];
+  /** Those of them that did not answer, so a newer list may be there. */
+  unanswered: string[];
   /** True once every relay has answered, failed or timed out. */
   settled: boolean;
 };
@@ -86,17 +80,31 @@ export type ListDiscovery = {
 export const EMPTY_DISCOVERY: ListDiscovery = {
   events: {},
   answered: 0,
+  own: [],
+  unanswered: [],
   settled: false,
 };
 
 /** Fewer answers than this say nothing about whether a list exists. */
 const MIN_ANSWERS_FOR_ABSENCE = 3;
 
-export function isListMissing(discovery: ListDiscovery, kind: number): boolean {
+/**
+ * Whether the account really has no such list. When none of its own write
+ * relays answered, the list may still be there, unless those relays are gone.
+ */
+export function isListMissing(
+  discovery: ListDiscovery,
+  kind: number,
+  checks: RelayChecks = {},
+): boolean {
+  const { own, unanswered } = discovery;
   return (
     discovery.settled &&
     !discovery.events[kind] &&
-    discovery.answered >= MIN_ANSWERS_FOR_ABSENCE
+    discovery.answered >= MIN_ANSWERS_FOR_ABSENCE &&
+    (own.length === 0 ||
+      unanswered.length < own.length ||
+      unanswered.every((url) => checks[url]?.state === "offline"))
   );
 }
 
@@ -114,69 +122,68 @@ function newestByKind(fetches: RelayFetch[]): ListDiscovery["events"] {
   return events;
 }
 
-function requestAll(relays: string[], pubkey: string, kinds: number[]) {
-  return relays.length === 0
-    ? of<RelayFetch[]>([])
-    : combineLatest(
-        relays.map((relay) =>
-          requestRelayEvents(relay, { kinds, authors: [pubkey] }),
-        ),
-      );
+const usableRelays = (urls: string[]) => [
+  ...new Set(
+    urls.filter((url) => relayPolicy(url) === "allowed").map(canonicalRelay),
+  ),
+];
+
+function writeRelays(general: NostrEvent | undefined): string[] {
+  return usableRelays(
+    relayEntries(GENERAL_LIST_KIND, general?.tags ?? [])
+      .filter((entry) => entry.write)
+      .map((entry) => entry.url),
+  );
 }
 
 /**
  * Ask the index, default and replacement relays for the account's lists, then
- * the account's own write relays once a general list names them.
+ * the account's own write relays as general lists name them.
  */
 export function discoverLists(
   pubkey: string,
   kinds: number[],
   hints: string[] = [],
 ): Observable<ListDiscovery> {
-  const usable = (urls: string[]) => [
-    ...new Set(
-      urls.filter((url) => relayPolicy(url) === "allowed").map(canonicalRelay),
-    ),
-  ];
   const wanted = [...new Set([...kinds, GENERAL_LIST_KIND])];
-  const known = usable([
+  const known = usableRelays([
     ...LOOKUP_RELAYS,
     ...DEFAULT_RELAYS,
     ...REPLACEMENT_RELAYS,
     ...hints,
   ]);
-  const first$ = requestAll(known, pubkey, wanted).pipe(shareReplay(1));
-  const own$ = first$.pipe(
-    map((fetches) => {
-      const general = newestByKind(fetches)[GENERAL_LIST_KIND];
-      return usable(
-        relayEntries(GENERAL_LIST_KIND, general?.tags ?? [])
-          .filter((entry) => entry.write)
-          .map((entry) => entry.url),
-      ).filter((url) => !known.includes(url));
-    }),
-    distinctUntilChanged((a, b) => a.join() === b.join()),
-    switchMap((relays) => requestAll(relays, pubkey, wanted)),
-  );
-  const progress$ = combineLatest([first$, own$]).pipe(
-    map(([first, own]): ListDiscovery => {
-      const fetches = [...first, ...own];
-      return {
-        events: newestByKind(fetches),
-        answered: fetches.filter((fetch) => fetch.complete && !fetch.error)
-          .length,
-        settled: false,
-      };
-    }),
-    shareReplay(1),
-  );
-  return merge(
-    progress$,
-    progress$.pipe(
-      ignoreElements(),
+  const request = (relay: string) =>
+    requestRelayEvents(relay, { kinds: wanted, authors: [pubkey] }).pipe(
+      map((fetch) => ({ relay, fetch })),
+    );
+  return defer(() => {
+    const asked = new Set(known);
+    const fetches = new Map<string, RelayFetch>();
+    const newest = () => newestByKind([...fetches.values()]);
+    return merge(...known.map(request)).pipe(
+      expand(({ relay, fetch }) => {
+        fetches.set(relay, fetch);
+        const found = writeRelays(newest()[GENERAL_LIST_KIND]).filter(
+          (url) => !asked.has(url),
+        );
+        found.forEach((url) => asked.add(url));
+        return merge(...found.map(request));
+      }),
       endWith(null),
-      switchMap(() => progress$),
-      map((discovery) => ({ ...discovery, settled: true })),
-    ),
-  );
+      map((update): ListDiscovery => {
+        const events = newest();
+        const answered = [...fetches].flatMap(([relay, fetch]) =>
+          fetch.complete && !fetch.error ? [relay] : [],
+        );
+        const own = writeRelays(events[GENERAL_LIST_KIND]);
+        return {
+          events,
+          answered: answered.length,
+          own,
+          unanswered: own.filter((url) => !answered.includes(url)),
+          settled: update === null,
+        };
+      }),
+    );
+  });
 }

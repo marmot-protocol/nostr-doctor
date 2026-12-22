@@ -50,11 +50,11 @@ describe("discoverLists", () => {
     mocks.relay.mockReset();
     mocks.relay.mockImplementation((url: string) => ({
       authRequiredForRead$: of(false),
-      request: () => {
+      req: () => {
         const answer = answers[new URL(url).hostname] ?? [];
         return answer === "error"
           ? throwError(() => new Error("down"))
-          : of(...answer);
+          : of(...answer, "EOSE");
       },
     }));
   });
@@ -90,6 +90,41 @@ describe("discoverLists", () => {
     const few = await lastValueFrom(discoverLists(PUBKEY, [10050]));
     expect(few.answered).toBe(2);
     expect(isListMissing(few, 10050)).toBe(false);
+  });
+
+  it("follows a newer general list found on the way", async () => {
+    answers["lookup.example"] = [
+      signed(10002, [["r", "wss://first.example"]], 100),
+    ];
+    answers["first.example"] = [
+      signed(10002, [["r", "wss://second.example"]], 200),
+    ];
+    const inbox = signed(10050, [["relay", "wss://in.example"]], 50);
+    answers["second.example"] = [inbox];
+    const result = await lastValueFrom(discoverLists(PUBKEY, [10050]));
+    expect(result.events[10050]?.id).toBe(inbox.id);
+    expect(result.own).toEqual(["wss://second.example"]);
+  });
+
+  it("does not call a list missing when the account's own relays are silent", async () => {
+    answers["lookup.example"] = [
+      signed(10002, [["r", "wss://mine.example"]], 100),
+    ];
+    answers["mine.example"] = "error";
+    const result = await lastValueFrom(discoverLists(PUBKEY, [10050]));
+    expect(result.answered).toBeGreaterThanOrEqual(3);
+    expect(result.unanswered).toEqual(["wss://mine.example"]);
+    expect(isListMissing(result, 10050)).toBe(false);
+    // A relay that is gone cannot hold the list for anyone.
+    expect(
+      isListMissing(result, 10050, {
+        "wss://mine.example": {
+          url: "wss://mine.example",
+          policy: "allowed",
+          state: "offline",
+        },
+      }),
+    ).toBe(true);
   });
 
   it("ignores lists signed by someone else", async () => {

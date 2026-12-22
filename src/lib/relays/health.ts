@@ -12,6 +12,7 @@ import {
   catchError,
   combineLatest,
   concat,
+  connect,
   defer,
   distinct,
   filter,
@@ -22,7 +23,6 @@ import {
   Observable,
   of,
   scan,
-  share,
   startWith,
   takeLast,
 } from "rxjs";
@@ -56,7 +56,8 @@ const MONITOR_PUBKEYS = [
 export type MonitorReport = {
   /** Newest report for this relay, or null when no monitor knows it. */
   lastSeen: number | null;
-  /** Newest report for any relay; shows the monitors themselves are running. */
+  /** Newest report for any relay from the source that saw this one last;
+   * shows that source is still receiving reports. */
   newestAny: number | null;
 };
 
@@ -75,6 +76,8 @@ export type RelayCheck = {
   state: RelayState;
   /** Unix seconds of the last monitor report; only set when offline. */
   offlineSince?: number;
+  /** Same, when monitors still reach a relay this browser could not. */
+  monitoredAt?: number;
   /** undefined while loading, null when the relay does not say. */
   limits?: RelayLimits | null;
 };
@@ -85,20 +88,19 @@ export function relayState(
   connected: boolean | undefined,
   monitor: MonitorReport | undefined,
   now: number,
-): Pick<RelayCheck, "state" | "offlineSince"> {
+): Pick<RelayCheck, "state" | "offlineSince" | "monitoredAt"> {
   if (connected) return { state: "healthy" };
   if (connected === undefined || monitor === undefined)
     return { state: "checking" };
+  const { lastSeen, newestAny } = monitor;
+  if (lastSeen === null) return { state: "unverified" };
+  if (now - lastSeen < OFFLINE_AFTER_SECONDS)
+    return { state: "unverified", monitoredAt: lastSeen };
   const monitorsActive =
-    monitor.newestAny !== null &&
-    now - monitor.newestAny < MONITORS_ACTIVE_WITHIN_SECONDS;
-  if (
-    monitorsActive &&
-    monitor.lastSeen !== null &&
-    now - monitor.lastSeen >= OFFLINE_AFTER_SECONDS
-  )
-    return { state: "offline", offlineSince: monitor.lastSeen };
-  return { state: "unverified" };
+    newestAny !== null && now - newestAny < MONITORS_ACTIVE_WITHIN_SECONDS;
+  return monitorsActive
+    ? { state: "offline", offlineSince: lastSeen }
+    : { state: "unverified" };
 }
 
 /** Emits once: whether a WebSocket to the relay opened in time. */
@@ -127,10 +129,33 @@ function probeConnection(url: string): Observable<boolean> {
   });
 }
 
+type ReportEvent = { created_at: number; tags: string[][] };
+
 function newest(events: { created_at: number }[]): number | null {
   return events.length
     ? Math.max(...events.map((event) => event.created_at))
     : null;
+}
+
+/** Combine what each monitor relay holds about one relay. */
+export function monitorReport(
+  url: string,
+  sources: { events: ReportEvent[]; newest: number | null }[],
+): MonitorReport {
+  const knowing = sources.flatMap((source) => {
+    const lastSeen = newest(
+      source.events.filter((event) =>
+        event.tags.some(
+          (tag) => tag[0] === "d" && canonicalRelay(tag[1] ?? "") === url,
+        ),
+      ),
+    );
+    return lastSeen === null ? [] : [{ lastSeen, newest: source.newest }];
+  });
+  if (knowing.length === 0) return { lastSeen: null, newestAny: null };
+  // The source that saw it last is the one whose own freshness matters.
+  const best = knowing.reduce((a, b) => (b.lastSeen > a.lastSeen ? b : a));
+  return { lastSeen: best.lastSeen, newestAny: best.newest };
 }
 
 /** One request per monitor relay for a whole batch of relay URLs. */
@@ -147,7 +172,7 @@ function requestMonitorReports(
       MONITOR_RELAYS.map((relay) => requestRelayEvents(relay, filter)),
     ).pipe(
       takeLast(1),
-      map((fetches) => fetches.flatMap((fetch) => fetch.events).filter(usable)),
+      map((fetches) => fetches.map((fetch) => fetch.events.filter(usable))),
     );
   return combineLatest({
     reports: collect({
@@ -157,22 +182,12 @@ function requestMonitorReports(
     latest: collect({ ...base, limit: 1 }),
   }).pipe(
     map(({ reports, latest }) => {
-      const newestAny = newest([...latest, ...reports]);
+      const sources = reports.map((events, index) => ({
+        events,
+        newest: newest([...latest[index], ...events]),
+      }));
       return new Map(
-        urls.map((url) => [
-          url,
-          {
-            newestAny,
-            lastSeen: newest(
-              reports.filter((event) =>
-                event.tags.some(
-                  (tag) =>
-                    tag[0] === "d" && canonicalRelay(tag[1] ?? "") === url,
-                ),
-              ),
-            ),
-          },
-        ]),
+        urls.map((url) => [url, monitorReport(url, sources)] as const),
       );
     }),
   );
@@ -200,46 +215,42 @@ export function checkRelays(
   urls$: Observable<string[]>,
   probes: RelayProbes = LIVE_PROBES,
 ): Observable<RelayChecks> {
-  const relays$ = urls$.pipe(
-    mergeMap((urls) => urls),
-    map(canonicalRelay),
-    distinct(),
-    share(),
-  );
-  const monitors$ = relays$.pipe(
-    filter((url) => relayPolicy(url) === "allowed"),
-    bufferTime(BATCH_WINDOW_MS),
-    filter((batch) => batch.length > 0),
-    mergeMap((batch) =>
-      probes.monitors(batch).pipe(
-        catchError(() => of(new Map<string, MonitorReport>())),
-        mergeMap((reports) =>
-          batch.map((url) => ({
-            url,
-            monitor: reports.get(url) ?? { lastSeen: null, newestAny: null },
-          })),
+  const monitors = (relays$: Observable<string>) =>
+    relays$.pipe(
+      filter((url) => relayPolicy(url) === "allowed"),
+      bufferTime(BATCH_WINDOW_MS),
+      filter((batch) => batch.length > 0),
+      mergeMap((batch) =>
+        probes.monitors(batch).pipe(
+          catchError(() => of(new Map<string, MonitorReport>())),
+          mergeMap((reports) =>
+            batch.map((url) => ({
+              url,
+              monitor: reports.get(url) ?? { lastSeen: null, newestAny: null },
+            })),
+          ),
         ),
       ),
-    ),
-  );
-  const direct$ = relays$.pipe(
-    mergeMap((url) =>
-      relayPolicy(url) !== "allowed"
-        ? of({ url })
-        : concat(
-            of({ url }),
-            merge(
-              probes
-                .connection(url)
-                .pipe(map((connected) => ({ url, connected }))),
-              probes.limits(url).pipe(
-                catchError(() => of(null)),
-                map((limits) => ({ url, limits })),
+    );
+  const direct = (relays$: Observable<string>) =>
+    relays$.pipe(
+      mergeMap((url) =>
+        relayPolicy(url) !== "allowed"
+          ? of({ url })
+          : concat(
+              of({ url }),
+              merge(
+                probes
+                  .connection(url)
+                  .pipe(map((connected) => ({ url, connected }))),
+                probes.limits(url).pipe(
+                  catchError(() => of(null)),
+                  map((limits) => ({ url, limits })),
+                ),
               ),
             ),
-          ),
-    ),
-  );
+      ),
+    );
 
   type Facts = {
     url: string;
@@ -247,7 +258,11 @@ export function checkRelays(
     limits?: RelayLimits | null;
     monitor?: MonitorReport;
   };
-  return merge(monitors$, direct$).pipe(
+  return urls$.pipe(
+    mergeMap((urls) => urls),
+    map(canonicalRelay),
+    distinct(),
+    connect((relays$) => merge(monitors(relays$), direct(relays$))),
     scan(
       (facts: Record<string, Facts>, patch: Facts) => ({
         ...facts,

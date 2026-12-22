@@ -8,7 +8,7 @@ import {
 } from "../../../lib/relays/lists.ts";
 import { relayFault, type ProposalEntry } from "../../../lib/relays/repair.ts";
 import type { SectionOutcome, SectionProps } from "../accordion-types.ts";
-import { editedSummary } from "../relay-lists/outcome.ts";
+import { editedSummary, uncheckedOutcome } from "../relay-lists/outcome.ts";
 import { RelayListCard } from "../relay-lists/RelayListCard.tsx";
 import { useListEdits } from "../relay-lists/use-list-edits.ts";
 import type { OtherRelayListsState } from "./loader.ts";
@@ -27,7 +27,7 @@ const LISTS = [
   {
     kind: BLOCKED_LIST_KIND,
     title: "Blocked relays",
-    description: "Apps avoid these, so this check doesn't contact them.",
+    description: "Relays your apps should avoid. We don't check if they work.",
   },
 ];
 
@@ -42,10 +42,11 @@ export function ReportContent({
 }: SectionProps<OtherRelayListsState>) {
   const isLoading = !loaderState?.complete;
   const state = loaderState?.data;
-  const { current, save, edited } = useListEdits(
+  const { current, save, edited, unanswered } = useListEdits(
     subject,
     publish,
     state?.discovery,
+    state?.checks,
   );
   const skipped = useRef(false);
 
@@ -81,10 +82,18 @@ export function ReportContent({
     if (
       !state ||
       LISTS.some(
-        ({ kind }) => !current(kind) && !isListMissing(state.discovery, kind),
+        ({ kind }) =>
+          !current(kind) && !isListMissing(state.discovery, kind, state.checks),
       )
     )
       return { status: "warning", summary: "Couldn't load all of these lists" };
+    const checked = lists.flatMap(({ kind, event }) =>
+      kind === BLOCKED_LIST_KIND
+        ? []
+        : relayEntries(kind, event.tags).map((entry) => entry.url),
+    );
+    const unchecked = uncheckedOutcome([...new Set(checked)], state.checks);
+    if (unchecked) return unchecked;
     return {
       status: "clean",
       summary:
@@ -127,8 +136,13 @@ export function ReportContent({
             kind === SEARCH_LIST_KIND
               ? Object.fromEntries(
                   Object.entries(state?.search ?? {})
-                    .filter(([, support]) => support === "unsupported")
-                    .map(([url]) => [url, "Doesn't support search"]),
+                    .filter(([, support]) => support !== "supported")
+                    .map(([url, support]) => [
+                      url,
+                      support === "unsupported"
+                        ? "Doesn't support search"
+                        : "Couldn't tell if it supports search.",
+                    ]),
                 )
               : undefined
           }
@@ -142,6 +156,7 @@ export function ReportContent({
           canEdit={!isLoading}
           canBeEmpty
           isDraft={account === null}
+          unanswered={unanswered}
           onSave={save}
         />
       ))}

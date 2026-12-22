@@ -27,6 +27,10 @@ export function deletionRelayHints(event: EventTemplate): string[] {
   );
 }
 
+/** Retired and unsafe relays are never contacted, even while still listed. */
+const usable = (urls: string[]) =>
+  urls.filter((url) => relayPolicy(url) === "allowed");
+
 /** Relay lists also go wherever other people's apps look them up. */
 function relayListTargets(event: EventTemplate): string[] {
   if (event.kind !== GENERAL_LIST_KIND && event.kind !== INBOX_LIST_KIND)
@@ -37,20 +41,21 @@ function relayListTargets(event: EventTemplate): string[] {
           .filter((entry) => entry.write)
           .map((entry) => entry.url)
       : [];
-  return [
-    ...LOOKUP_RELAYS,
-    ...REPLACEMENT_RELAYS,
-    ...own.filter((url) => relayPolicy(url) === "allowed"),
-  ];
+  return [...LOOKUP_RELAYS, ...REPLACEMENT_RELAYS, ...usable(own)];
 }
 
 export async function publishReportEvent(
   event: NostrEvent,
-  outboxes?: string[],
+  outboxes: string[] = [],
 ) {
   const required = deletionRelayHints(event);
   const responses = await pool.publish(
-    relaySet(outboxes, DEFAULT_RELAYS, relayListTargets(event), required),
+    relaySet(
+      usable(outboxes),
+      DEFAULT_RELAYS,
+      relayListTargets(event),
+      required,
+    ),
     event,
   );
   const accepted = relaySet(
