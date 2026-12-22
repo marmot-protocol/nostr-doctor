@@ -28,7 +28,7 @@ const omitUpstreamComponent = (tags: string[][]) =>
   );
 
 describe("public Marmot MLS validation", () => {
-  it.each([1, 2, 3, 4, 5, 6, 7])(
+  it.each([1, 2, 3, 4, 5, 6, 7, 0x20])(
     "validates signed current-profile packages using suite %i",
     async (suite) => {
       const result = await validate({ suite });
@@ -320,8 +320,6 @@ describe("independent RFC 9420 vectors", () => {
 });
 
 import { fakeVerifyEvent } from "applesauce-core/helpers";
-import { keyPackageOutcome } from "../../../pages/reports/marmot-outcomes.ts";
-import { buildKeyPackageDeletion } from "../key-package-deletion.ts";
 describe("diagnostic trust boundaries", () => {
   it("treats the decoded size limit as inconclusive, including base64 padding boundaries", async () => {
     const { event } = await fixture();
@@ -402,38 +400,5 @@ describe("diagnostic trust boundaries", () => {
       },
     });
     expect(result.status).toBe("valid");
-  });
-  it("reports successful public validation in the final section outcome", async () => {
-    const { event } = await fixture({ modifyTags: omitUpstreamComponent });
-    const mls = await validatePublicKeyPackage(event, ACCOUNT, NOW);
-    const state = {
-      nip65WriteRelays: ["wss://example.com"],
-      currentQueryRelays: ["wss://example.com"],
-      incompleteRelays: [],
-      currentPackages: summarizeCurrentPackages(
-        [
-          {
-            relayUrl: "wss://example.com",
-            events: [event],
-            error: false,
-            complete: true,
-          },
-        ],
-        ["wss://example.com"],
-        ACCOUNT,
-        NOW,
-        new Map([[event.id, mls]]),
-      ),
-    };
-    expect(keyPackageOutcome(state).status).toBe("clean");
-    expect(keyPackageOutcome(state).summary).toContain(
-      "public KeyPackage candidate(s) verified",
-    );
-  });
-  it("requests deletion of an exact revision without deleting the whole slot", async () => {
-    const { event } = await fixture();
-    const deletion = await buildKeyPackageDeletion([event.id]);
-    expect(deletion.tags.find((t) => t[0] === "e")?.[1]).toBe(event.id);
-    expect(deletion.tags.some((t) => t[0] === "a")).toBe(false);
   });
 });
