@@ -32,6 +32,15 @@ export const RELAY_REQUEST_TIMEOUT_MS = 8_000;
  */
 export const COPIES_OUTBOX_WAIT_MS = 4_000;
 
+/** How long to wait for a NIP-05 server, including reading its answer. */
+export const NIP05_TIMEOUT_MS = 6_000;
+
+/**
+ * How long the profile check keeps listening for a newer profile after the
+ * first copy arrives, because the fastest relay may hold an old one.
+ */
+export const PROFILE_SETTLE_MS = 1_000;
+
 /**
  * Cap for the relay list checks. They find the lists, then the copies on the
  * account's own relays, then probe every listed relay.

@@ -39,6 +39,7 @@ Nostr Doctor is a guided diagnostic and repair tool for Nostr users. Enter a pub
   - Key packages: Broad relay fetch + count.
 
 - **NIP-05/Well-Known:**
+  - Checks the NIP-05 address against its domain and distinguishes an address that is not listed or points to another account from one that could not be checked from the browser. Offers to remove a broken address.
   - Relay drift detection (vs. dedicated lists).
   - Recommend removal (rarely used).
 

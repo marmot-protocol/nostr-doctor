@@ -34,7 +34,8 @@ const REPORT_SECTIONS: ReportSectionDefinition<any>[] = [
   {
     name: "profile-metadata",
     label: "Profile Metadata",
-    description: "Checks for non-standard fields in your kind:0 profile event",
+    description:
+      "Checks your Nostr address and looks for unusual extra profile fields",
     createLoader: createProfileMetadataLoader,
     Component: ProfileMetadataContent,
   },
