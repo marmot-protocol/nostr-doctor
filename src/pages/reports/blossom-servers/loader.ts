@@ -29,6 +29,7 @@ import {
   takeUntil,
   timeout,
 } from "rxjs/operators";
+import { isNewer } from "../../../lib/relay-copies.ts";
 import { DEFAULT_RELAYS, LOOKUP_RELAYS } from "../../../lib/relay.ts";
 import { eventLoader } from "../../../lib/store.ts";
 import {
@@ -102,9 +103,7 @@ export function createLoader(user: User): Observable<BlossomServersState> {
     startWith(null),
     scan(
       (newest: NostrEvent | null, event) =>
-        event && (!newest || event.created_at > newest.created_at)
-          ? event
-          : newest,
+        event && isNewer(event, newest ?? undefined) ? event : newest,
       null,
     ),
     distinctUntilChanged(),

@@ -25,9 +25,9 @@ const user = {
   outboxes$: concat(of(["wss://own.example/"]), NEVER),
 } as unknown as User;
 
-const list = (created_at: number, url: string) =>
+const list = (created_at: number, url: string, id = `${created_at}`) =>
   ({
-    id: `${created_at}`.padStart(64, "0"),
+    id: id.padStart(64, "0"),
     pubkey,
     created_at,
     kind: 10063,
@@ -97,5 +97,15 @@ describe("media server loader", () => {
     await vi.advanceTimersByTimeAsync(LIST_SETTLE_MS);
     expect(last()?.complete).toBe(true);
     expect(last()?.data.serverUrls).toEqual(["https://new.example/"]);
+  });
+
+  it("prefers the lower id when two lists share a timestamp", async () => {
+    answers(
+      of(list(10, "https://b.example/", "b")),
+      of(list(10, "https://a.example/", "a")),
+    );
+    const { last } = run();
+    await vi.advanceTimersByTimeAsync(LIST_SETTLE_MS);
+    expect(last()?.data.serverUrls).toEqual(["https://a.example/"]);
   });
 });
