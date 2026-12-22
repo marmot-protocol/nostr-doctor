@@ -267,7 +267,7 @@ export function ReportContent({
             {state.nonStandardFields.map(([key, value]) => (
               <label
                 key={key}
-                className="flex items-center gap-2.5 py-0.5 min-w-0 cursor-pointer"
+                className="flex items-start gap-2.5 py-0.5 min-w-0 cursor-pointer"
               >
                 <input
                   type="checkbox"
@@ -278,7 +278,7 @@ export function ReportContent({
                 <span className="font-mono text-base-content break-all">
                   {key}
                 </span>
-                <span className="truncate min-w-0 flex-1">
+                <span className="break-words min-w-0 flex-1">
                   {shortValue(value)}
                 </span>
               </label>
@@ -315,9 +315,9 @@ export function ReportContent({
         </Fold>
       )}
 
-      {isReadOnly &&
-        !isDoneSection &&
-        (canRemove || addressNeedsAttention(progress)) && <DraftNote />}
+      {isReadOnly && (canRemove || addressNeedsAttention(progress)) && (
+        <DraftNote />
+      )}
       {error && <ErrorText>{error}</ErrorText>}
 
       <div className="flex flex-col gap-2">

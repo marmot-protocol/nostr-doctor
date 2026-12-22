@@ -41,13 +41,13 @@ export function describeRelay(
     case "healthy": {
       if (fault)
         return { label: "Limited", color: "badge-warning", note: fault };
-      const note = isTight(check)
-        ? `Large updates may not fit (limit ${formatBytes(check.limits!.maxEventBytes!)})`
-        : hasHighPow(check)
-          ? "Extra spam checks can slow sending"
-          : undefined;
-      return note
-        ? { label: "Limited", color: "badge-ghost", note }
+      const notes = [
+        isTight(check) &&
+          `Large updates may not fit (limit ${formatBytes(check.limits!.maxEventBytes!)})`,
+        hasHighPow(check) && "Extra spam checks can slow sending",
+      ].filter(Boolean);
+      return notes.length > 0
+        ? { label: "Limited", color: "badge-ghost", note: notes.join(". ") }
         : { label: "Working", color: "badge-success" };
     }
     default:

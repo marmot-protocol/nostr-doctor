@@ -88,6 +88,18 @@ describe("relayListsOutcome", () => {
     expect(outcome({ hasInbox: null }).summary).toContain("Couldn't load");
   });
 
+  it("counts a problem with the whole list next to a problem relay", () => {
+    const tooMany = warning("warning", "Too many relays");
+    const offline = { ...warning("warning", "Offline"), relays: [url] };
+    expect(outcome({ warnings: [tooMany] }).summary).toBe("Too many relays");
+    expect(outcome({ warnings: [offline] }).summary).toBe(
+      "1 relay needs attention",
+    );
+    expect(outcome({ warnings: [offline, tooMany] }).summary).toBe(
+      "2 relay problems found",
+    );
+  });
+
   it("puts problems before a saved edit and ignores suggestions", () => {
     const critical = warning("critical", "Nothing works");
     expect(outcome({ edited: true, warnings: [critical] })).toMatchObject({

@@ -13,12 +13,16 @@ const DOTS: Record<Tone, string> = {
 export function Status({
   tone,
   title,
+  heading,
   children,
 }: {
   tone: Tone;
   title: ReactNode;
+  /** The verdict is the title of the page. */
+  heading?: boolean;
   children?: ReactNode;
 }) {
+  const Title = heading ? "h1" : "p";
   return (
     <div role="status" className="flex items-start gap-2.5 min-w-0">
       <span
@@ -26,7 +30,7 @@ export function Status({
         className={`size-2 rounded-full shrink-0 mt-1.5 ${DOTS[tone]}`}
       />
       <div className="flex flex-col gap-1 min-w-0 text-xs text-base-content/70 break-words">
-        <p className="text-sm font-medium text-base-content">{title}</p>
+        <Title className="text-sm font-medium text-base-content">{title}</Title>
         {children}
       </div>
     </div>

@@ -24,23 +24,25 @@ function PublishDrafts({
   onPublished,
 }: {
   draftEvents: NostrEvent[];
-  onPublished: () => void;
+  /** Whether the last attempt has published every fix so far. */
+  onPublished: (all: boolean) => void;
 }) {
   const { publish } = useReport();
   const [state, setState] = useState<PublishState>({ status: "idle" });
 
   async function handlePublish() {
     setState({ status: "publishing" });
+    onPublished(true);
     // Published fixes leave the list, so trying again never repeats them.
     const results = await Promise.allSettled(
       draftEvents.map(async (draft) => {
         await publish(draft);
-        onPublished();
         dropDraft(draft);
       }),
     );
     const failed = results.find((result) => result.status === "rejected");
     if (!failed) return;
+    onPublished(false);
     setState({
       status: "error",
       message:
@@ -85,13 +87,17 @@ function SelfView({ draftEvents, ...rest }: SummaryProps) {
   const [published, setPublished] = useState(false);
   if (draftEvents.length > 0)
     return (
-      <PublishDrafts
-        draftEvents={draftEvents}
-        onPublished={() => setPublished(true)}
-      />
+      <PublishDrafts draftEvents={draftEvents} onPublished={setPublished} />
     );
   if (published)
-    return <CompleteHeader tone="success" title="All fixes published" />;
+    return (
+      <>
+        <CompleteHeader tone="success" title="All fixes published" />
+        {rest.unresolved.length > 0 && (
+          <NothingToPublish {...rest} heading={false} />
+        )}
+      </>
+    );
   return <NothingToPublish {...rest} />;
 }
 

@@ -18,7 +18,7 @@ export function CompleteHeader({
   subtitle?: string;
 }) {
   return (
-    <Status tone={tone} title={title}>
+    <Status tone={tone} title={title} heading>
       {subtitle && <p>{subtitle}</p>}
     </Status>
   );
@@ -103,7 +103,8 @@ export type SummaryProps = {
 export function NothingToPublish({
   unresolved,
   repaired,
-}: Omit<SummaryProps, "draftEvents">) {
+  heading = true,
+}: Omit<SummaryProps, "draftEvents"> & { heading?: boolean }) {
   if (unresolved.length === 0)
     return (
       <CompleteHeader
@@ -112,7 +113,7 @@ export function NothingToPublish({
       />
     );
   return (
-    <Status tone="warning" title="Some checks need attention">
+    <Status tone="warning" title="Some checks need attention" heading={heading}>
       <ul className="flex flex-col gap-1">
         {unresolved.map(({ label, summary }) => (
           <li key={label}>

@@ -46,12 +46,15 @@ export function relayListsOutcome({
   const [first] = problems;
   if (first) {
     const affected = new Set(problems.flatMap((warning) => warning.relays));
+    const listWide = problems.some((warning) => warning.relays.length === 0);
     return {
       status: first.severity === "critical" ? "error" : "warning",
       summary:
-        first.severity === "critical" || affected.size === 0
+        first.severity === "critical" || (problems.length === 1 && listWide)
           ? first.title
-          : `${affected.size} relay${affected.size === 1 ? " needs" : "s need"} attention`,
+          : listWide
+            ? `${problems.length} relay problems found`
+            : `${affected.size} relay${affected.size === 1 ? " needs" : "s need"} attention`,
       detail: problems.map((warning) => warning.title),
     };
   }

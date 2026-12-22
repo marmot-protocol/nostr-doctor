@@ -441,7 +441,7 @@ export function ReportContent({
         />
       )}
       {!isLoading && currentPackages.length > 0 && devices.length === 0 && (
-        <Status tone="warning" title="No devices ready for invites">
+        <Status tone="warning" title="No devices confirmed ready for invites">
           <p>Open White Noise or another Marmot app.</p>
         </Status>
       )}

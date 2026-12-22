@@ -116,6 +116,7 @@ function RelayGroups({
 }) {
   const listed: ReactNode[] = [];
   const unchecked: string[] = [];
+  const checking: string[] = [];
   const current: string[] = [];
   for (const [url, copies] of relays) {
     const states = relayStates(copies, newest);
@@ -134,6 +135,8 @@ function RelayGroups({
       );
     else if (copies.status === "failed" || found.includes("unchecked"))
       unchecked.push(url);
+    else if (copies.status === "checking" || found.includes("checking"))
+      checking.push(url);
     else if (found.length > 0) current.push(url);
   }
   const fold = (label: string, urls: string[]) =>
@@ -153,6 +156,7 @@ function RelayGroups({
       {listed.length > 0 && (
         <ul className="flex flex-col divide-y divide-base-200">{listed}</ul>
       )}
+      {fold(`${checking.length} still being checked`, checking)}
       {fold(`${unchecked.length} couldn't be checked`, unchecked)}
       {fold(`${current.length} up to date`, current)}
     </div>
@@ -424,6 +428,11 @@ export function ReportContent({
         />
       ) : (
         <VerdictStatus verdict={{ ...verdict, plan: pending }} />
+      )}
+      {verdict.hasFuture && verdict.status !== "future" && (
+        <p className="text-xs text-base-content/60">
+          Copies with future dates aren't replaced.
+        </p>
       )}
       {!sending && !hasOutboxes && (
         <p className="text-xs text-base-content/60">
