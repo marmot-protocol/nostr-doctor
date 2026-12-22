@@ -43,6 +43,8 @@ Nostr Doctor is a guided diagnostic and repair tool for Nostr users. Enter a pub
   - Relay drift detection (vs. dedicated lists).
   - Recommend removal (rarely used).
 
+- **Backup:** Downloads the account's signed public events as a JSON array. Encrypted list content stays encrypted, and the private key is never included.
+
 - **Blossom Servers:** Validate domain (no path), offline checks.
 
 - **Advanced:**

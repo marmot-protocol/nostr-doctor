@@ -8,6 +8,7 @@ import { useReport } from "../../context/ReportContext.tsx";
 import { EVENT_LOAD_TIMEOUT_MS } from "../../lib/timeouts.ts";
 import { sectionOutcomes$ } from "../../lib/sectionOutcomes.ts";
 import doctorLogo from "../../assets/nostr-doctor.webp";
+import BackupDownload from "../../components/BackupDownload.tsx";
 import Footer from "../../components/Footer.tsx";
 import type { LoaderState } from "./loader-types.ts";
 import type {
@@ -364,6 +365,7 @@ function ReportAccordionPage() {
           <p className="text-sm text-base-content/60 max-w-md">
             Running {REPORT_SECTIONS.length} checks on your Nostr account.
           </p>
+          <BackupDownload pubkey={subject.pubkey} />
         </div>
 
         {/* Accordion sections */}
