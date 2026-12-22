@@ -3,6 +3,14 @@ import type { EventTemplate } from "applesauce-core/helpers";
 import { buildLegacyCleanup } from "../../../lib/marmot/legacy-cleanup.ts";
 import { AUTO_ADVANCE_MS } from "../../../lib/timeouts.ts";
 import type { SectionProps } from "../accordion-types.ts";
+import { displayRelay } from "../relay-lists/display.ts";
+import {
+  DraftNote,
+  ErrorText,
+  Fold,
+  Loading,
+  Status,
+} from "../SectionParts.tsx";
 import type { LegacyCleanupState } from "./loader.ts";
 
 function ReportContent({
@@ -22,6 +30,10 @@ function ReportContent({
     !state ||
     state.incompleteRelays.length > 0 ||
     state.invalidRelayUrls.length > 0;
+  const found =
+    events.length === 1
+      ? "1 old item found"
+      : `${events.length} old items found`;
   const [reported, setReported] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [done, setDone] = useState<string | null>(null);
@@ -34,10 +46,10 @@ function ReportContent({
     onDone({
       status: events.length || incomplete ? "warning" : "clean",
       summary: events.length
-        ? `${events.length} legacy event(s) available for cleanup`
+        ? found
         : incomplete
-          ? "Legacy search incomplete"
-          : "No legacy data observed",
+          ? "Some relays couldn't be checked"
+          : "No old chat data found",
     });
     // The accordion callbacks change identity on every report update.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -78,127 +90,97 @@ function ReportContent({
       );
       const failures = results.filter((result) => result.status === "rejected");
       if (failures.length) {
-        const reason = failures[0].reason;
         throw new Error(
-          `${failures.length} deletion request(s) need retry. ${reason instanceof Error ? reason.message : "Publishing failed."}`,
+          failures.length < requests.length
+            ? "Only some requests went through. Try again for the rest."
+            : "The request couldn't be sent. Try again.",
         );
       }
       const summary = account
-        ? "Legacy deletion requests submitted"
-        : "Legacy deletion requests queued";
+        ? "Removal requested"
+        : "Removal waiting for you to sign in";
       setDone(summary);
       onDone({
         status: incomplete ? "warning" : "fixed",
-        summary: incomplete ? `${summary}; search incomplete` : summary,
+        summary: incomplete
+          ? `${summary}. Some relays couldn't be checked`
+          : summary,
       });
     } catch (cause) {
       const message =
         cause instanceof Error
           ? cause.message
-          : "Could not prepare legacy cleanup.";
+          : "The request couldn't be sent. Try again.";
       setError(message);
-      onDone({ status: "error", summary: "Legacy cleanup needs retry" });
+      onDone({ status: "error", summary: "Removal didn't finish" });
     } finally {
       setPublishing(false);
     }
   }
 
+  const canRemove = !isLoading && !done && events.length > 0;
+
   return (
     <div className="flex flex-col gap-4 py-2">
-      {isLoading && (
-        <div className="flex items-center gap-3">
-          <span className="loading loading-spinner loading-sm text-primary" />
-          <p className="text-sm">Searching for legacy Marmot data…</p>
-        </div>
-      )}
-      <p className="text-sm text-base-content/70">
-        Old kind 443 KeyPackages and kind 10051 KeyPackage relay lists are
-        obsolete. You can request deletion of every legacy event found here.
-      </p>
-      {events.length > 0 && (
-        <>
-          <div className="rounded-xl bg-base-200 p-4 text-sm">
-            <p>
-              {events.filter(({ event }) => event.kind === 443).length} old
-              KeyPackage(s) ·{" "}
-              {events.filter(({ event }) => event.kind === 10051).length} old
-              relay-list event(s)
-            </p>
-          </div>
-          <details className="text-xs">
-            <summary className="cursor-pointer">View legacy events</summary>
-            <ul className="mt-2 flex flex-col gap-2">
+      {isLoading ? (
+        <Loading text="Looking for old chat data…" />
+      ) : done ? (
+        <Status tone={account ? "success" : "neutral"} title={done}>
+          {account && (
+            <p>Relays are asked to delete them, but some may keep copies.</p>
+          )}
+        </Status>
+      ) : events.length > 0 ? (
+        <Status tone="warning" title={found}>
+          <p>Current chats aren't affected.</p>
+          <Fold label="Details">
+            <ul className="flex flex-col gap-2">
               {events.map(({ event, foundOnRelays }) => (
-                <li
-                  key={event.id}
-                  className="rounded-lg border border-base-200 p-3"
-                >
-                  <p>Kind {event.kind}</p>
-                  <p className="font-mono break-all">{event.id}</p>
-                  <p className="text-base-content/60 break-all">
-                    Found on: {foundOnRelays.join(", ")}
+                <li key={event.id} className="break-all">
+                  <p className="font-mono">
+                    {`Kind ${event.kind}, ${event.id}`}
                   </p>
+                  <p>{foundOnRelays.map(displayRelay).join(", ")}</p>
                 </li>
               ))}
             </ul>
-          </details>
-        </>
-      )}
-      {!isLoading && events.length === 0 && (
-        <p className="text-sm">
-          {incomplete
-            ? "No legacy events observed before the search ended."
-            : "No legacy events found on the relays checked."}
-        </p>
+          </Fold>
+        </Status>
+      ) : (
+        !incomplete && <Status tone="success" title="No old chat data found" />
       )}
       {!isLoading && incomplete && (
-        <p className="alert alert-warning text-sm">
-          Some relays could not be fully checked or their URLs were invalid.
-          Cleanup covers the events found so far; run Doctor again to check for
-          remaining copies.
+        <p className="text-xs text-base-content/60">
+          Some relays couldn't be checked. Run this again later.
         </p>
       )}
-      <p className="text-xs text-base-content/60">
-        Current kind 30443 KeyPackages and kind 10050 inbox relays are kept.
-        Deletion requests are sent to the relays holding the legacy events;
-        relays may retain copies.
-      </p>
-      {done && (
-        <p className="alert alert-success text-sm">
-          {done}.{!account && " Sign in at the final step to publish them."}
-        </p>
-      )}
-      {error && <p className="text-error text-sm">{error}</p>}
+      {canRemove && !account && <DraftNote />}
+      {error && <ErrorText>{error}</ErrorText>}
       {!isDoneSection && (
         <div className="flex flex-col gap-2">
-          {!isLoading && !done && events.length > 0 && (
+          {canRemove && (
             <button
-              className="btn btn-error"
+              className="btn btn-primary btn-sm w-full"
               disabled={publishing}
               onClick={() => void cleanup()}
             >
               {publishing
-                ? "Submitting…"
+                ? "Sending…"
                 : error
-                  ? "Retry legacy cleanup"
-                  : account
-                    ? "Delete all legacy data"
-                    : "Queue deletion of all legacy data"}
+                  ? "Try again"
+                  : "Remove old chat data"}
             </button>
           )}
           <button
-            className="btn btn-ghost btn-sm"
+            className={`btn btn-sm w-full ${isLoading || canRemove ? "btn-ghost" : "btn-primary"}`}
             disabled={publishing}
             onClick={() => {
-              if (!done && (isLoading || events.length > 0))
-                onDone({
-                  status: "skipped",
-                  summary: "Legacy cleanup skipped",
-                });
+              if (isLoading || canRemove)
+                onDone({ status: "skipped", summary: "Skipped" });
               onContinue();
             }}
           >
-            {done || (!isLoading && events.length === 0) ? "Continue" : "Skip"}
+            {isLoading || canRemove ? "Skip" : "Continue"}
           </button>
         </div>
       )}

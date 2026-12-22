@@ -197,7 +197,7 @@ describe("device pairing", () => {
       }),
     ).toEqual({
       status: "clean",
-      summary: "1 device ready for invites, post-quantum ready",
+      summary: "1 device ready for invites",
     });
   });
 });
@@ -400,13 +400,13 @@ describe("KeyPackage outcome", () => {
       ]),
     ).toEqual({
       status: "clean",
-      summary: "1 device ready for invites; 2 more not refreshed recently",
+      summary: "1 device ready for invites, 2 not refreshed recently",
     });
   });
-  it("gives an account with only stale or expired packages a next step", () => {
+  it("tells stale packages from expired ones", () => {
     const stale = outcome([primary({ createdAt: old })]);
     expect(stale.status).toBe("warning");
-    expect(stale.summary).toContain("Open White Noise or your Marmot app");
+    expect(stale.summary).toBe("No device refreshed in 30 days");
     const expired = outcome([primary({ result: invalid("lifetime", true) })]);
     expect(expired.status).toBe("error");
     expect(expired.summary).toContain("have expired");
@@ -438,15 +438,15 @@ describe("KeyPackage outcome", () => {
       }),
     ]);
     expect(result.status).toBe("warning");
-    expect(result.summary).toContain("could not verify");
+    expect(result.summary).toBe("Couldn't verify any device");
   });
   it("mentions recent packages it could not verify before old ones", () => {
     const state = report([
       primary({ createdAt: old }),
       { slot: slotOf(2), result: { status: "unverified" } },
     ]);
-    expect(keyPackageOutcome(state, NOW).summary).toContain(
-      "Couldn't verify the recent invite packages",
+    expect(keyPackageOutcome(state, NOW).summary).toBe(
+      "Couldn't verify the most recent devices",
     );
   });
   it("reports an unusable package as an error only when the search finished", () => {
@@ -461,7 +461,7 @@ describe("KeyPackage outcome", () => {
         .status,
     ).toBe("clean");
   });
-  it("suggests opening the app after everything was removed", () => {
+  it("warns after everything was removed", () => {
     const result = outcome([primary()], [deleteSlot(PRIMARY, NOW)]);
     expect(result.status).toBe("warning");
     expect(result.summary).toContain("were removed");
@@ -490,7 +490,6 @@ describe("KeyPackage page", () => {
     expect(html).toContain("Device 1");
     expect(html).not.toContain("Device 2");
     expect(html).toContain("Post-quantum ready");
-    expect(html).toContain("both packages count as one device");
     expect(html).not.toContain("Other invite packages");
   });
   it("shows the publisher's app name as isolated plain text", () => {
@@ -507,16 +506,23 @@ describe("KeyPackage page", () => {
     )!;
     pq.missingFromRelays = ["wss://b.example"];
     const html = renderState(state);
-    expect(html).toContain("post-quantum invite package");
-    expect(html).not.toContain("This invite package is not");
+    expect(html).toContain("Missing on some relays");
+    expect(html.match(/>Missing on</g)).toHaveLength(1);
+    expect(html).toContain("b.example");
   });
   it("separates packages that could not be verified from unusable ones", () => {
     const unknown = render([primary({ result: { status: "unverified" } })]);
-    expect(unknown).toContain("Could not verify");
-    expect(unknown).not.toContain("Cannot be used");
+    expect(unknown).toContain("Couldn&#x27;t verify");
+    expect(unknown).not.toContain("Can&#x27;t be used");
     expect(render([primary({ result: invalid() })])).toContain(
-      "Cannot be used",
+      "Can&#x27;t be used",
     );
+  });
+  it("suggests opening the app when no device can be invited", () => {
+    const next = "Open White Noise or another Marmot app.";
+    expect(render([primary({ result: invalid() })])).toContain(next);
+    expect(render([])).toContain(next);
+    expect(render([primary()])).not.toContain(next);
   });
   it("waits for the search to end before judging unfinished checks", () => {
     const pending = [primary({ result: null })];

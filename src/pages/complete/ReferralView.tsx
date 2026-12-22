@@ -1,5 +1,5 @@
 import { useState, useCallback } from "react";
-import { useNavigate, Navigate } from "react-router";
+import { Navigate } from "react-router";
 import { firstValueFrom, timeout, catchError, of } from "rxjs";
 import { UserBlossomServersModel } from "applesauce-common/models";
 import type { NostrEvent } from "applesauce-core/helpers";
@@ -13,6 +13,7 @@ import {
   DEFAULT_BLOSSOM_SERVERS,
 } from "../../lib/blossom.ts";
 import { CompleteHeader } from "./_shared.tsx";
+import { startOver } from "./start-over.ts";
 
 // ---------------------------------------------------------------------------
 // useReferralLink hook
@@ -74,7 +75,6 @@ function useReferralLink(draftEvents: NostrEvent[], subjectPubkey: string) {
 // ---------------------------------------------------------------------------
 
 function ReferralView() {
-  const navigate = useNavigate();
   const { account } = useReport();
 
   // subjectPubkey$ holds the original subject (the person being diagnosed).
@@ -113,25 +113,22 @@ function ReferralView() {
 
   return (
     <>
-      <CompleteHeader subtitle="Upload the repair kit to Blossom and share the link with the account owner." />
+      <CompleteHeader
+        tone="warning"
+        title={
+          draftEvents.length === 1
+            ? "Share 1 fix"
+            : `Share ${draftEvents.length} fixes`
+        }
+        subtitle="Only the account owner can publish these. Send them a link."
+      />
 
-      {/* Link creation */}
-      <div className="bg-base-200 rounded-xl p-4 flex flex-col gap-3">
-        <div>
-          <p className="text-sm font-medium text-base-content">
-            Create a referral link
-          </p>
-          <p className="text-xs text-base-content/50 mt-0.5">
-            Packages{" "}
-            {draftEvents.length === 0
-              ? "the diagnostic results"
-              : `${draftEvents.length} ${draftEvents.length === 1 ? "fix" : "fixes"}`}{" "}
-            into a Blossom blob the account owner can load and sign.
-          </p>
-        </div>
-
+      <div className="flex flex-col gap-3">
         {linkState.status === "idle" && (
-          <button className="btn btn-primary w-full" onClick={createLink}>
+          <button
+            className="btn btn-primary btn-sm w-full"
+            onClick={createLink}
+          >
             <svg
               className="w-4 h-4"
               fill="none"
@@ -150,9 +147,9 @@ function ReferralView() {
         )}
 
         {linkState.status === "loading" && (
-          <button className="btn btn-primary w-full" disabled>
+          <button className="btn btn-primary btn-sm w-full" disabled>
             <span className="loading loading-spinner loading-sm" />
-            Uploading to Blossom…
+            Creating link…
           </button>
         )}
 
@@ -204,10 +201,6 @@ function ReferralView() {
                 )}
               </button>
             </div>
-            <p className="text-xs text-base-content/40">
-              Send this link to the account owner so they can sign and publish
-              the fixes.
-            </p>
           </div>
         )}
 
@@ -221,11 +214,8 @@ function ReferralView() {
         )}
       </div>
 
-      <button
-        className="btn btn-ghost btn-sm w-full text-base-content/40"
-        onClick={() => navigate("/complete")}
-      >
-        Back
+      <button className="btn btn-ghost btn-sm w-full" onClick={startOver}>
+        Start over
       </button>
     </>
   );

@@ -3,14 +3,12 @@ import { use$ } from "applesauce-react/hooks";
 import { useReport } from "../../context/ReportContext.tsx";
 import { subjectPubkey$ } from "../../lib/subjectPubkey.ts";
 import { draftEvents$ } from "../../lib/draftEvents.ts";
-import {
-  sectionOutcomes$,
-  hasUnresolvedChecks as checkUnresolvedOutcomes,
-} from "../../lib/sectionOutcomes.ts";
-import { manager } from "../../lib/accounts.ts";
+import { isUnresolved, sectionOutcomes$ } from "../../lib/sectionOutcomes.ts";
+import REPORT_SECTIONS from "../reports/sections.tsx";
 import doctorLogo from "../../assets/nostr-doctor.webp";
 import BackupDownload from "../../components/BackupDownload.tsx";
 import Footer from "../../components/Footer.tsx";
+import { startOver } from "./start-over.ts";
 import SelfView from "./SelfView.tsx";
 import ReadOnlyView from "./ReadOnlyView.tsx";
 
@@ -36,19 +34,6 @@ function CompleteView() {
   const draftEvents = use$(draftEvents$);
   const sectionOutcomes = use$(sectionOutcomes$);
 
-  function handleStartOver() {
-    // Navigate first so RequireSubject never sees (path=/complete, subject=null).
-    // window.location avoids importing useNavigate and ensures a clean exit from
-    // the current route tree.
-    window.location.href = "/";
-    queueMicrotask(() => {
-      manager.clearActive();
-      subjectPubkey$.next(null);
-      draftEvents$.next({});
-      sectionOutcomes$.next({});
-    });
-  }
-
   const isReadOnly = account === null;
   const isCrossUser =
     !isReadOnly &&
@@ -58,7 +43,15 @@ function CompleteView() {
   const draftArray = Object.values(draftEvents);
 
   // Unvalidated or incomplete checks must not turn into a healthy summary.
-  const hasUnresolvedChecks = checkUnresolvedOutcomes(sectionOutcomes);
+  const outcomes = REPORT_SECTIONS.flatMap(({ name, label }) => {
+    const outcome = sectionOutcomes[name];
+    return outcome ? [{ label, ...outcome }] : [];
+  });
+  const shared = {
+    draftEvents: draftArray,
+    unresolved: outcomes.filter(isUnresolved),
+    repaired: outcomes.some(({ status }) => status === "fixed"),
+  };
 
   // Signed in as someone else — hand off to the dedicated referral flow
   if (isCrossUser) {
@@ -74,27 +67,24 @@ function CompleteView() {
             <img
               src={doctorLogo}
               alt="Nostr Doctor logo"
-              className="w-40 h-auto sm:w-44"
+              className="w-20 h-auto"
             />
           </Link>
         </div>
 
         {/* Summary card */}
-        <div className="bg-base-100 rounded-2xl border border-base-content/15 p-8 shadow-md flex flex-col gap-6">
+        <div className="bg-base-100 rounded-2xl border border-base-content/15 p-5 shadow-md flex flex-col gap-4">
           {isReadOnly ? (
             <ReadOnlyView
-              draftEvents={draftArray}
-              hasUnresolvedChecks={hasUnresolvedChecks}
-              onStartOver={handleStartOver}
+              {...shared}
               subjectPubkey={originalSubjectPubkey ?? ""}
             />
           ) : (
-            <SelfView
-              draftEvents={draftArray}
-              hasUnresolvedChecks={hasUnresolvedChecks}
-              onStartOver={handleStartOver}
-            />
+            <SelfView {...shared} />
           )}
+          <button className="btn btn-ghost btn-sm w-full" onClick={startOver}>
+            Start over
+          </button>
         </div>
 
         {originalSubjectPubkey && (

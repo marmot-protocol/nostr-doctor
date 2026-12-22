@@ -1,36 +1,56 @@
 import type { RelayCheck } from "../../../lib/relays/health.ts";
-import { formatDuration } from "../../../lib/relays/warnings.ts";
+import { relayFault } from "../../../lib/relays/repair.ts";
+import {
+  formatBytes,
+  formatDuration,
+  hasHighPow,
+  isTight,
+} from "../../../lib/relays/warnings.ts";
 
-export const displayRelay = (url: string) => url.replace(/^wss:\/\//, "");
+export const displayRelay = (url: string) =>
+  url.replace(/^wss:\/\//, "").replace(/^([^/]+)\/$/, "$1");
 
-export function stateBadge(check: RelayCheck | undefined): {
-  label: string;
-  color: string;
-} {
+/** A badge, and why it says so when the badge alone is not enough. */
+export function describeRelay(
+  kind: number,
+  check: RelayCheck | undefined,
+  now: number,
+): { label: string; color: string; note?: string } {
+  const fault = relayFault(kind, check)?.reason;
   switch (check?.state) {
-    case "healthy":
-      return { label: "Working", color: "badge-success" };
     case "offline":
-      return { label: "Offline", color: "badge-error" };
+      return {
+        label: "Offline",
+        color: "badge-error",
+        note:
+          check.offlineSince === undefined
+            ? undefined
+            : `Last seen ${formatDuration(now - check.offlineSince)} ago`,
+      };
     case "not-allowed":
-      return { label: "Can't be used", color: "badge-error" };
+      return { label: "Can't be used", color: "badge-error", note: fault };
     case "unverified":
-      return { label: "Couldn't check", color: "badge-ghost" };
+      return {
+        label: "Couldn't check",
+        color: "badge-ghost",
+        note:
+          check.monitoredAt === undefined
+            ? "Your browser couldn't reach it. It may still work."
+            : `Your browser couldn't reach it. Others reached it ${formatDuration(now - check.monitoredAt)} ago.`,
+      };
+    case "healthy": {
+      if (fault)
+        return { label: "Limited", color: "badge-warning", note: fault };
+      const note = isTight(check)
+        ? `Large updates may not fit (limit ${formatBytes(check.limits!.maxEventBytes!)})`
+        : hasHighPow(check)
+          ? "Extra spam checks can slow sending"
+          : undefined;
+      return note
+        ? { label: "Limited", color: "badge-ghost", note }
+        : { label: "Working", color: "badge-success" };
+    }
     default:
       return { label: "Checking", color: "badge-ghost" };
   }
-}
-
-/** Why the badge says so, when the badge alone is not enough. */
-export function stateNote(
-  check: RelayCheck | undefined,
-  now: number,
-): string | null {
-  if (check?.state === "offline")
-    return `Relay monitors last reached it ${formatDuration(now - (check.offlineSince ?? now))} ago.`;
-  if (check?.monitoredAt !== undefined)
-    return `Your browser couldn't connect. Relay monitors reached it ${formatDuration(now - check.monitoredAt)} ago.`;
-  if (check?.state === "unverified")
-    return "Your browser couldn't connect. The relay may still be fine.";
-  return null;
 }

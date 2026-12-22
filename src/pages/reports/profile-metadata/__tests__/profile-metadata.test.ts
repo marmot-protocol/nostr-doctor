@@ -40,16 +40,14 @@ describe("profileOutcome", () => {
   it("stays clean when the address is fine, absent or could not be checked", () => {
     expect(outcome({ status: "none" })).toEqual({
       status: "clean",
-      summary: "No non-standard fields",
+      summary: "No extra fields",
     });
-    expect(outcome(verified).summary).toBe(
-      "No non-standard fields, address verified",
-    );
+    expect(outcome(verified).summary).toBe("No extra fields, address verified");
     expect(
       outcome({ status: "unavailable", address, reason: "unreachable" }),
     ).toEqual({
       status: "skipped",
-      summary: "No non-standard fields, address not checked",
+      summary: "No extra fields, address not checked",
     });
   });
 
@@ -70,19 +68,19 @@ describe("profileOutcome", () => {
   it("does not call a field cleanup fixed while the address is wrong", () => {
     expect(outcome(mismatch, ["old"], ["old"])).toMatchObject({
       status: "warning",
-      summary: "1 non-standard field removed, address needs attention",
+      summary: "1 extra field removed, address needs attention",
     });
     expect(outcome(mismatch, ["old"], ["old", "nip05"], true)).toMatchObject({
       status: "fixed",
       summary:
-        "1 non-standard field queued for removal, address removal queued",
+        "1 extra field waiting to be removed, address waiting to be removed",
     });
   });
 
   it("is skipped when fields are left untouched", () => {
     expect(outcome(verified, ["old", "x"])).toMatchObject({
       status: "skipped",
-      summary: "2 non-standard fields left, address verified",
+      summary: "2 extra fields left, address verified",
     });
   });
 });

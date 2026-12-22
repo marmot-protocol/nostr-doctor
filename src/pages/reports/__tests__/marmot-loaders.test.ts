@@ -26,7 +26,7 @@ import {
 } from "../key-packages/loader.ts";
 import { requestRelayEvents, discoverRelayList } from "../marmot-loaders.ts";
 import { keyPackageOutcome } from "../marmot-outcomes.ts";
-import { hasUnresolvedChecks } from "../../../lib/sectionOutcomes.ts";
+import { isUnresolved } from "../../../lib/sectionOutcomes.ts";
 import LegacyCleanupReport from "../marmot-legacy-cleanup/page.tsx";
 import { createLoader as cleanupLoader } from "../marmot-legacy-cleanup/loader.ts";
 import { CURRENT_KEY_PACKAGE_KIND } from "../marmot-diagnostics.ts";
@@ -362,10 +362,10 @@ describe("dedicated legacy cleanup", () => {
         },
       }),
     );
-    expect(ready).toContain("Queue deletion of all legacy data");
-    expect(ready).toContain(
-      "Current kind 30443 KeyPackages and kind 10050 inbox relays are kept",
-    );
+    expect(ready).toContain("1 old item found");
+    expect(ready).toContain("Remove old chat data");
+    expect(ready).toContain("Changes wait until you sign in");
+    expect(ready).toContain("Current chats aren&#x27;t affected");
   });
 });
 
@@ -479,10 +479,8 @@ describe("signed transport evidence and relay roles", () => {
     });
     const state = collect(packagesLoader(subject(of([LOOKUP])))).at(-1)!.data;
     expect(keyPackageOutcome(state).status).toBe("warning");
-    expect(keyPackageOutcome(state).summary).toContain("could not verify");
-    expect(hasUnresolvedChecks({ packages: keyPackageOutcome(state) })).toBe(
-      true,
-    );
+    expect(keyPackageOutcome(state).summary).toContain("Couldn't verify");
+    expect(isUnresolved(keyPackageOutcome(state))).toBe(true);
   });
 });
 
@@ -490,17 +488,10 @@ describe("final diagnostic summary", () => {
   it.each(["warning", "error", "skipped", "notfound"] as const)(
     "preserves an unresolved %s result",
     (status) => {
-      expect(hasUnresolvedChecks({ report: { status, summary: "" } })).toBe(
-        true,
-      );
+      expect(isUnresolved({ status, summary: "" })).toBe(true);
     },
   );
-  it("permits a clean summary only when all recorded checks are clean or fixed", () => {
-    expect(
-      hasUnresolvedChecks({
-        first: { status: "clean", summary: "" },
-        second: { status: "fixed", summary: "" },
-      }),
-    ).toBe(false);
+  it.each(["clean", "fixed"] as const)("counts %s as resolved", (status) => {
+    expect(isUnresolved({ status, summary: "" })).toBe(false);
   });
 });

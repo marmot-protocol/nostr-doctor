@@ -89,7 +89,7 @@ describe("relayListsOutcome", () => {
   });
 
   it("puts problems before a saved edit and ignores suggestions", () => {
-    const critical = warning("critical", "Nothing works.");
+    const critical = warning("critical", "Nothing works");
     expect(outcome({ edited: true, warnings: [critical] })).toMatchObject({
       status: "error",
       summary: "Nothing works",
@@ -99,10 +99,10 @@ describe("relayListsOutcome", () => {
     );
   });
 
-  it("says queued, not updated, while signed out", () => {
+  it("says waiting, not updated, while signed out", () => {
     expect(outcome({ edited: true }).summary).toContain("updated");
     expect(outcome({ edited: true, isDraft: true }).summary).toContain(
-      "queued",
+      "waiting",
     );
   });
 });

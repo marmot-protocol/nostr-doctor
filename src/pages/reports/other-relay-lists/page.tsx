@@ -8,6 +8,7 @@ import {
 } from "../../../lib/relays/lists.ts";
 import { relayFault, type ProposalEntry } from "../../../lib/relays/repair.ts";
 import type { SectionOutcome, SectionProps } from "../accordion-types.ts";
+import { DraftNote, Loading } from "../SectionParts.tsx";
 import { editedSummary, uncheckedOutcome } from "../relay-lists/outcome.ts";
 import { RelayListCard } from "../relay-lists/RelayListCard.tsx";
 import { useListEdits } from "../relay-lists/use-list-edits.ts";
@@ -17,17 +18,17 @@ const LISTS = [
   {
     kind: FAVORITE_LIST_KIND,
     title: "Favorite relays",
-    description: "Relays you browse directly in some apps.",
+    description: "Opened directly in some apps.",
   },
   {
     kind: SEARCH_LIST_KIND,
     title: "Search relays",
-    description: "Where apps send your searches.",
+    description: "Used when you search.",
   },
   {
     kind: BLOCKED_LIST_KIND,
     title: "Blocked relays",
-    description: "Relays your apps should avoid. We don't check if they work.",
+    description: "Your apps avoid these, so we don't check them.",
   },
 ];
 
@@ -121,54 +122,52 @@ export function ReportContent({
   return (
     <div className="flex flex-col gap-4 py-2">
       {isLoading ? (
-        <div className="flex items-center gap-3">
-          <span className="loading loading-spinner loading-sm text-primary" />
-          <p className="text-sm text-base-content/60">
-            Checking your other relay lists…
-          </p>
-        </div>
+        <Loading text="Checking your other relays…" />
       ) : (
         lists.length === 0 && (
           <p className="text-sm text-base-content/60">{outcome().summary}.</p>
         )
       )}
 
-      {lists.map(({ kind, title, description, event }) => (
-        <RelayListCard
-          key={kind}
-          kind={kind}
-          title={title}
-          description={description}
-          event={event}
-          checks={kind === BLOCKED_LIST_KIND ? undefined : state?.checks}
-          notes={
-            kind === SEARCH_LIST_KIND
-              ? Object.fromEntries(
-                  Object.entries(state?.search ?? {})
-                    .filter(([, support]) => support !== "supported")
-                    .map(([url, support]) => [
-                      url,
-                      support === "unsupported"
-                        ? "Doesn't support search"
-                        : "Couldn't tell if it supports search.",
-                    ]),
-                )
-              : undefined
-          }
-          footnote={
-            event.content
-              ? "This list also has private entries that aren't shown. Edits keep them."
-              : undefined
-          }
-          suggestedRemovals={removals(kind, event.tags)}
-          emptyText="No public relays in this list."
-          canEdit={!isLoading}
-          canBeEmpty
-          isDraft={account === null}
-          unanswered={unanswered}
-          onSave={save}
-        />
-      ))}
+      {!isLoading &&
+        lists.map(({ kind, title, description, event }) => (
+          <RelayListCard
+            key={kind}
+            kind={kind}
+            title={title}
+            description={description}
+            event={event}
+            checks={kind === BLOCKED_LIST_KIND ? undefined : state?.checks}
+            notes={
+              kind === SEARCH_LIST_KIND
+                ? Object.fromEntries(
+                    Object.entries(state?.search ?? {})
+                      .filter(([, support]) => support !== "supported")
+                      .map(([url, support]) => [
+                        url,
+                        support === "unsupported"
+                          ? "Doesn't support search"
+                          : "May not support search",
+                      ]),
+                  )
+                : undefined
+            }
+            footnote={
+              event.content
+                ? "Private entries aren't shown. Editing won't remove them."
+                : undefined
+            }
+            suggestedRemovals={removals(kind, event.tags)}
+            emptyText="No public relays in this list."
+            canEdit
+            canBeEmpty
+            isDraft={account === null}
+            unanswered={unanswered}
+            onSave={save}
+          />
+        ))}
+
+      {account === null && problems > 0 && <DraftNote />}
 
       {!isDoneSection && (
         <button

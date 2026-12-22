@@ -17,7 +17,7 @@ import {
   type ReactNode,
 } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { draftEvents$ } from "../lib/draftEvents.ts";
+import { draftEvents$, dropDraft } from "../lib/draftEvents.ts";
 import { supersedeStored } from "../lib/supersede.ts";
 import { factory } from "../lib/factory.ts";
 import { pagePath } from "../lib/routing.ts";
@@ -158,12 +158,10 @@ export function ReportProvider({ pages, children }: ReportProviderProps) {
       const signed = await factory.sign(template);
       // Hydrate the store immediately so subsequent reports read the new event
       // rather than the stale version that was fetched from relays.
-      const canonical = eventStore.add(signed) ?? signed;
-      draftEvents$.next({
-        ...draftEvents$.getValue(),
-        [getEventUID(canonical)]: canonical,
-      });
+      eventStore.add(signed);
       await publishReportEvent(signed, outboxes);
+      // A draft of the same list from before signing in is now outdated.
+      dropDraft(signed);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [account, subjectPubkey, outboxes?.join(",")],

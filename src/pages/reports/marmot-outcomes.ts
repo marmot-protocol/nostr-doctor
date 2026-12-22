@@ -25,8 +25,7 @@ export function keyPackageOutcome(
   if (!currentPackages.length)
     return {
       status: incomplete ? "warning" : "notfound",
-      summary:
-        "No invite packages found. Open White Noise or your Marmot app to publish one.",
+      summary: "No devices found",
     };
 
   // Older versions of a slot are history, and the rest did not become a device.
@@ -50,36 +49,31 @@ export function keyPackageOutcome(
     if (devices.length && unverified.some((pkg) => isFreshPackage(pkg, now)))
       return {
         status: "warning",
-        summary:
-          "Couldn't verify the recent invite packages. The verified ones are over 30 days old.",
+        summary: "Couldn't verify the most recent devices",
       };
     if (devices.length)
       return {
         status: "warning",
-        summary:
-          "No device was refreshed in the last 30 days. Open White Noise or your Marmot app to refresh.",
+        summary: "No device refreshed in 30 days",
       };
     if (unverified.length)
       return {
         status: "warning",
-        summary: "We could not verify the invite packages.",
+        summary: "Couldn't verify any device",
       };
     if (expired.length)
       return {
         status: unusableStatus,
-        summary:
-          "Invite packages have expired. Open White Noise or your Marmot app to refresh.",
+        summary: "Device invites have expired",
       };
     if (unusable.length)
       return {
         status: unusableStatus,
-        summary:
-          "No usable invite packages found. Update and open White Noise or your Marmot app.",
+        summary: "No usable device invites",
       };
     return {
       status: "warning",
-      summary:
-        "Invite packages were removed. Open White Noise or your Marmot app so people can invite this account again.",
+      summary: "Device invites were removed",
     };
   }
 
@@ -87,8 +81,7 @@ export function keyPackageOutcome(
   if (!ready.length)
     return {
       status: "warning",
-      summary:
-        "Post-quantum chats only. Open White Noise or your Marmot app to refresh.",
+      summary: "Post-quantum chats only",
     };
 
   const attention =
@@ -105,9 +98,7 @@ export function keyPackageOutcome(
       ready.length === 1
         ? "1 device ready for invites"
         : `${ready.length} devices ready for invites`,
-      usable.some((device) => device.postQuantum) ? ", post-quantum ready" : "",
-      old ? `; ${old} more not refreshed recently` : "",
-      attention ? "; some items need a look" : "",
+      old ? `, ${old} not refreshed recently` : "",
     ].join(""),
   };
 }

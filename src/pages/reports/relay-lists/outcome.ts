@@ -3,7 +3,7 @@ import type { RelayWarning } from "../../../lib/relays/warnings.ts";
 import type { SectionOutcome } from "../accordion-types.ts";
 
 export const editedSummary = (isDraft: boolean) =>
-  isDraft ? "Relay list changes queued" : "Relay lists updated";
+  isDraft ? "Relay lists waiting to be updated" : "Relay lists updated";
 
 /** A clean result has to cover every relay. */
 export function uncheckedOutcome(
@@ -44,24 +44,25 @@ export function relayListsOutcome({
 }): SectionOutcome {
   const problems = warnings.filter((warning) => warning.severity !== "notice");
   const [first] = problems;
-  if (first)
+  if (first) {
+    const affected = new Set(problems.flatMap((warning) => warning.relays));
     return {
       status: first.severity === "critical" ? "error" : "warning",
       summary:
-        problems.length === 1 || first.severity === "critical"
-          ? first.title.replace(/\.$/, "")
-          : `${problems.length} relay problems found`,
-      detail: problems.map((warning) => warning.title.replace(/\.$/, "")),
+        first.severity === "critical" || affected.size === 0
+          ? first.title
+          : `${affected.size} relay${affected.size === 1 ? " needs" : "s need"} attention`,
+      detail: problems.map((warning) => warning.title),
     };
+  }
   if (hasInbox === false)
     return {
       status: "warning",
-      summary: "No inbox relays set for chat invitations",
+      summary: "No inbox relays",
     };
   if (hasInbox === null || hasGeneral === null)
     return { status: "warning", summary: "Couldn't load all your relay lists" };
-  if (!hasGeneral)
-    return { status: "warning", summary: "No general relay list found" };
+  if (!hasGeneral) return { status: "warning", summary: "No general relays" };
   if (!canPublish)
     return {
       status: "warning",
