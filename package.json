@@ -17,6 +17,7 @@
     "@noble/ciphers": "2.4.0",
     "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
+    "@noble/post-quantum": "0.7.1",
     "@tailwindcss/vite": "^4.3.5",
     "applesauce-accounts": "^5.2.0",
     "applesauce-common": "^5.2.0",
